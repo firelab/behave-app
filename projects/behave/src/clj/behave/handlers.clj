@@ -1,13 +1,13 @@
 (ns behave.handlers
   (:require [behave-routing.main               :refer [routes]]
             [behave.download-vms               :refer [export-from-vms export-images-from-vms]]
-            [behave.init                       :refer [active-clients init-handler]]
+            [behave.init                       :refer [init-handler]]
             [behave.open                       :refer [open-handler]]
             [behave.save                       :refer [save-handler]]
+            [behave.shutdown                   :as shutdown]
             [behave.sync                       :refer [sync-handler]]
             [behave.views                      :refer [render-headless-tests-page render-page render-tests-page]]
             [bidi.bidi                         :refer [match-route]]
-            [clojure.core.async                :refer [<! alts! chan go-loop put! timeout]]
             [clojure.edn                       :as edn]
             [clojure.string                    :as str]
             [config.interface                  :refer [get-config]]
@@ -21,41 +21,7 @@
             [ring.util.response                :refer [not-found]]
             [transport.interface               :refer [->clj mime->type]]))
 
-;;; Constants
-
-(def ^:private KILL-TIMEOUT-MS 5000) ;; 5 seconds
-
-;;; State
-
-(def ^:private kill-channel (atom nil))
-(def ^:private cancel-channel (atom nil))
-(def ^:private close-time (atom 0))
-
 ;;; Helpers
-
-(defn- now-in-ms
-  "Returns the current time since Jan. 1, 1970 in milliseconds."
-  []
-  (inst-ms (java.util.Date.)))
-
-(defn- kill-app!
-  "Use Runtime exit to kill entire JVM Process."
-  []
-  (.exit (Runtime/getRuntime) 0))
-
-(defn watch-kill-signal!
-  "Creates a channel to listen on for a 'kill' signal. Once a message is put on the kill channel, waits 10 seconds to cancel the kill."
-  []
-  (let [kill-chan   (chan)
-        cancel-chan (chan)]
-    (go-loop []
-      (<! kill-chan)
-      (let [[_ ch] (alts! [cancel-chan (timeout KILL-TIMEOUT-MS)])]
-        (if (not= ch cancel-chan)
-          (kill-app!)
-          (recur))))
-    (reset! kill-channel kill-chan)
-    (reset! cancel-channel cancel-chan)))
 
 (defn vms-sync!
   "Sync to the VMS"
@@ -69,27 +35,6 @@
   {:status 200 :body "OK"})
 
 ;;; Handlers
-
-(defn- close-handler
-  [{:keys [params]}]
-  (log-str "Got /close request:" params)
-  (if (= (get-config :server :mode) "prod")
-    (let [{:keys [cancel]} params]
-      (cond
-        cancel
-        (do
-          (swap! active-clients inc)
-          (log-str [:CLIENTS :cancel-close @active-clients])
-          (put! @cancel-channel true))
-
-        :else
-        (let [n (swap! active-clients dec)]
-          (log-str [:CLIENTS :close n])
-          (reset! close-time (now-in-ms))
-          (when (<= n 0)
-            (put! @kill-channel true))))
-      {:status 200 :body "OK"})
-    {:status 404 :body "Not Found"}))
 
 (defn- bad-uri?
   [uri]
@@ -110,7 +55,8 @@
                        (and (:figwheel? request)
                             (str/starts-with? uri "/api/test"))
                        #'render-tests-page
-                       (str/starts-with? uri "/api/close")    #'close-handler
+                       (str/starts-with? uri "/api/heartbeat") #'shutdown/heartbeat-handler
+                       (str/starts-with? uri "/api/close")    #'shutdown/close-handler
                        (match-route routes uri)              (render-page (match-route routes uri))
                        :else                                 (not-found "404 Not Found"))]
     (next-handler request)))

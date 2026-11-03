@@ -23,7 +23,7 @@
             [re-frame.core                   :as rf]
             [reagent.dom                     :refer [render]]))
 
-(def ^:private CANCEL-TIMEOUT-MS 4000)
+(def ^:private HEARTBEAT-MS 10000)
 
 (defn not-found []
   [:div
@@ -54,13 +54,24 @@
 
 (defn- before-unload-fn [e]
   (when-not (str/includes? (.-pathname (.-location js/window)) "print")
-    (.preventDefault e)
-    (js/setTimeout #(rf/dispatch [:system/cancel-close]) CANCEL-TIMEOUT-MS)
-    (rf/dispatch [:system/close])))
+    (.preventDefault e)))
 
 (defn add-before-unload-event! [{:keys [mode]}]
   (when (= mode "prod")
     (.addEventListener js/window "beforeunload" before-unload-fn)))
+
+(defn- report-tab! [tab-id event]
+  (.sendBeacon js/navigator (str "/api/" event "?id=" tab-id)))
+
+(defn- watch-tab!
+  "Keeps the JAR's server running while this tab is open (see
+  `behave.shutdown`)."
+  [{:keys [jar-local?]}]
+  (when jar-local?
+    (let [tab-id (rand-int 1000000000)]
+      (report-tab! tab-id "heartbeat")
+      (js/setInterval #(report-tab! tab-id "heartbeat") HEARTBEAT-MS)
+      (.addEventListener js/window "pagehide" #(report-tab! tab-id "close")))))
 
 (defn- image-modal []
   (let [*image-modal   (rf/subscribe [:state [:help-area :image-modal]])
@@ -160,6 +171,7 @@
     (load-store!)
     (load-scripts! params)
     (add-before-unload-event! params)
+    (watch-tab! params)
     (render [app-shell params] (.getElementById js/document "app"))))
 
 #_{:clj-kondo/ignore [:unused-private-var]}

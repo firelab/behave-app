@@ -1,5 +1,6 @@
 (ns behave.views
-  (:require [clojure.data.json  :as json]
+  (:require [behave.shutdown    :refer [page-served!]]
+            [clojure.data.json  :as json]
             [clojure.string     :as str]
             [clojure.edn        :as edn]
             [config.interface   :refer [get-config]]
@@ -195,6 +196,7 @@
                  (get-config :server)
                  (get-vms-version)
                  (get-app-version))]
+      (page-served!)
       {:status  (if (some? match) 200 404)
        :headers {"Content-Type" "text/html"}
        :body    (html5

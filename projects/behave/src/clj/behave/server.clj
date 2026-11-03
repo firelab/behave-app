@@ -1,6 +1,7 @@
 (ns behave.server
   (:gen-class)
-  (:require [behave.handlers      :refer [server-handler-stack vms-sync! watch-kill-signal!]]
+  (:require [behave.handlers      :refer [server-handler-stack vms-sync!]]
+            [behave.shutdown      :as shutdown]
             [behave.store         :as store]
             [clojure.edn          :as edn]
             [clojure.java.browse  :refer [browse-url]]
@@ -96,8 +97,8 @@
 
       "prod"
       (when (get-config :client :jar-local?)
-        (browse-url (format "http://localhost:%s" http-port))
-        (watch-kill-signal!)))))
+        (shutdown/watch!)
+        (browse-url (format "http://localhost:%s" http-port))))))
 
 (defn -main
   "Server start method."

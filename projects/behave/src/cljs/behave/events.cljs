@@ -142,20 +142,6 @@
    (when-not (script-exist? src)
      (add-script src {:crossorigin "anonymous"}))))
 
-(rf/reg-event-fx
- :system/close
- (fn [_ _]
-   {:http-xhrio {:method          :get
-                 :uri             "/api/close"
-                 :response-format (ajax/text-response-format)}}))
-
-(rf/reg-event-fx
- :system/cancel-close
- (fn [_ _]
-   {:http-xhrio {:method          :get
-                 :uri             "/api/close?cancel=true"
-                 :response-format (ajax/text-response-format)}}))
-
 ;; Browser behavior
 
 (rf/reg-fx

@@ -138,7 +138,7 @@
         (finally
           (close-splash!)))
       ;; `server.core/start-server!` runs Jetty with `:join? false`, and
-      ;; neither `vms-sync!` nor `watch-kill-signal!` blocks — so without
+      ;; neither `vms-sync!` nor `shutdown/watch!` blocks — so without
       ;; parking here the main thread would return and the JVM would exit
       ;; before any request could be served. Block until the process is
       ;; killed (Ctrl-C / SIGTERM).
