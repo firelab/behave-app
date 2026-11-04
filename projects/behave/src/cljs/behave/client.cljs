@@ -63,15 +63,31 @@
 (defn- report-tab! [tab-id event]
   (.sendBeacon js/navigator (str "/api/" event "?id=" tab-id)))
 
+(defn- start-heartbeat!
+  "Reports in as a new tab now and every `HEARTBEAT-MS`."
+  [*tab]
+  (let [tab-id (rand-int 1000000000)]
+    (report-tab! tab-id "heartbeat")
+    (reset! *tab {:id       tab-id
+                  :interval (js/setInterval #(report-tab! tab-id "heartbeat") HEARTBEAT-MS)})))
+
+(defn- stop-heartbeat!
+  "Stops the heartbeat and reports the tab closed."
+  [*tab]
+  (let [{:keys [id interval]} @*tab]
+    (js/clearInterval interval)
+    (report-tab! id "close")))
+
 (defn- watch-tab!
   "Keeps the JAR's server running while this tab is open (see
-  `behave.shutdown`)."
+  `behave.shutdown`). A page restored from the back/forward cache reports in
+  as a new tab."
   [{:keys [jar-local?]}]
   (when jar-local?
-    (let [tab-id (rand-int 1000000000)]
-      (report-tab! tab-id "heartbeat")
-      (js/setInterval #(report-tab! tab-id "heartbeat") HEARTBEAT-MS)
-      (.addEventListener js/window "pagehide" #(report-tab! tab-id "close")))))
+    (let [*tab (atom nil)]
+      (start-heartbeat! *tab)
+      (.addEventListener js/window "pagehide" #(stop-heartbeat! *tab))
+      (.addEventListener js/window "pageshow" #(when (.-persisted %) (start-heartbeat! *tab))))))
 
 (defn- image-modal []
   (let [*image-modal   (rf/subscribe [:state [:help-area :image-modal]])

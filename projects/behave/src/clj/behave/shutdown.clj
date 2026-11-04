@@ -21,7 +21,8 @@
 ;;; State
 
 ;; nil until [[watch!]]:
-;; {:tabs {id last-seen-ms}, :loading [served-ms ...], :hold-until ms}
+;; {:tabs {id last-seen-ms}, :closed #{id ...}, :loading [served-ms ...],
+;;  :hold-until ms}
 (defonce ^:private *state (atom nil))
 
 ;;; Helpers
@@ -70,10 +71,13 @@
                          (update :hold-until min now))))))
 
 (defn heartbeat-handler
-  "Marks the tab `id` as open."
+  "Marks the tab `id` as open. A closed tab stays closed: its last heartbeat
+  can arrive after its close beacon."
   [{{:keys [id]} :params}]
   (when (and @*state id)
-    (swap! *state seen id (now-ms)))
+    (if (contains? (:closed @*state) id)
+      (log-str "Heartbeat from closed tab ignored:" id)
+      (swap! *state seen id (now-ms))))
   {:status 204})
 
 (defn close-handler
@@ -81,7 +85,9 @@
   [{{:keys [id]} :params}]
   (when @*state
     (log-str "Tab closed:" id)
-    (swap! *state update :tabs dissoc id)
+    (swap! *state #(-> %
+                       (update :tabs dissoc id)
+                       (update :closed conj id)))
     (hold! CLOSE-GRACE-MS))
   {:status 204})
 
@@ -89,7 +95,7 @@
   "Exits the JVM once no browser tab is left. The first tab has
   `TAB-TIMEOUT-MS` to open."
   []
-  (reset! *state {:tabs {} :loading [] :hold-until (+ (now-ms) TAB-TIMEOUT-MS)})
+  (reset! *state {:tabs {} :closed #{} :loading [] :hold-until (+ (now-ms) TAB-TIMEOUT-MS)})
   (go-loop [last-check (now-ms)]
     (<! (timeout CHECK-MS))
     (let [now (now-ms)]
