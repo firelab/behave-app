@@ -132,11 +132,12 @@
       (server/init-config!)
       (server/enrich-config!)
       (start-cef!))
-    (do
-      (try
-        (server/start-server!)
-        (finally
-          (close-splash!)))
+    (let [serving? (try
+                     (server/start-server!)
+                     (finally
+                       (close-splash!)))]
+      (when-not serving?
+        (System/exit 0))
       ;; `server.core/start-server!` runs Jetty with `:join? false`, and
       ;; neither `vms-sync!` nor `shutdown/watch!` blocks — so without
       ;; parking here the main thread would return and the JVM would exit

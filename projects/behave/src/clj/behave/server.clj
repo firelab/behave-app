@@ -10,7 +10,9 @@
             [config.interface     :refer [get-config load-config merge-config!]]
             [file-utils.interface :refer [os-path]]
             [logging.interface    :as l :refer [log-str]]
-            [server.interface     :as server]))
+            [server.interface     :as server])
+  (:import [java.io IOException]
+           [java.net Socket]))
 
 (defn- server-jar?
   "True when running from a packaged JAR outside Conveyor (`java -jar`)."
@@ -77,33 +79,64 @@
     (l/start-logging! log-opts)
     (log-system-start!)))
 
+;;; Single Instance
+
+(defn- port-in-use?
+  "True when something accepts connections on localhost `port`."
+  [port]
+  (try
+    (with-open [_ (Socket. "localhost" (int port))] true)
+    (catch IOException _ false)))
+
+(defn- claim-port!
+  "True when this JAR may serve `port`. When Behave is already running there,
+  opens a new browser tab on it instead."
+  [port]
+  (if (port-in-use? port)
+    (let [url (format "http://localhost:%s" port)]
+      (log-str "Behave is already running, opening " url)
+      (browse-url url)
+      false)
+    true))
+
+;;; Server
+
+(defn- serve!
+  "Starts the HTTP server on `http-port` and, for a local JAR, the browser."
+  [mode http-port]
+  (init-db! (versioned-database-config))
+  (log-str (format "Starting %s %s server at http://localhost:%s"
+                   (get-config :site :org-name) (get-config :site :app-name) http-port))
+  (server/start-server! {:handler (server-handler-stack {:reload? (= mode "dev") :figwheel? false})
+                         :port    http-port})
+  (condp = mode
+    "dev"
+    (vms-sync!)
+
+    "prod"
+    (when (get-config :client :jar-local?)
+      (shutdown/watch!)
+      (browse-url (format "http://localhost:%s" http-port)))))
+
 (defn start-server!
-  "Starts the Behave7 Application server."
+  "Starts the Behave7 Application server. Returns false when a local JAR
+  leaves the port to a Behave that is already running."
   []
   (init-config!)
   (enrich-config!)
   (let [mode      (get-config :server :mode)
-        http-port (or (get-config :server :http-port) 8080)
-        org-name  (get-config :site :org-name)
-        app-name  (get-config :site :app-name)]
+        http-port (or (get-config :server :http-port) 8080)]
     (start-logging! (get-config :logging))
-    (init-db! (versioned-database-config))
-    (log-str (format "Starting %s %s server at http://localhost:%s" org-name app-name http-port))
-    (server/start-server! {:handler (server-handler-stack {:reload? (= mode "dev") :figwheel? false})
-                           :port    http-port})
-    (condp = mode
-      "dev"
-      (vms-sync!)
-
-      "prod"
-      (when (get-config :client :jar-local?)
-        (shutdown/watch!)
-        (browse-url (format "http://localhost:%s" http-port))))))
+    (if (and (get-config :client :jar-local?) (not (claim-port! http-port)))
+      false
+      (do (serve! mode http-port)
+          true))))
 
 (defn -main
   "Server start method."
   [& _args]
-  (start-server!))
+  (when-not (start-server!)
+    (System/exit 0)))
 
 (comment
   (-main)
