@@ -1,18 +1,16 @@
 (ns behave.server
   (:gen-class)
   (:require [behave.handlers      :refer [server-handler-stack vms-sync!]]
+            [behave.instance      :as instance]
             [behave.shutdown      :as shutdown]
             [behave.store         :as store]
-            [clojure.edn          :as edn]
             [clojure.java.browse  :refer [browse-url]]
             [clojure.java.io      :as io]
             [clojure.string       :as str]
             [config.interface     :refer [get-config load-config merge-config!]]
             [file-utils.interface :refer [os-path]]
             [logging.interface    :as l :refer [log-str]]
-            [server.interface     :as server])
-  (:import [java.io IOException]
-           [java.net Socket]))
+            [server.interface     :as server]))
 
 (defn- server-jar?
   "True when running from a packaged JAR outside Conveyor (`java -jar`)."
@@ -35,11 +33,6 @@
 
 ;;; Database
 
-(defn- app-version
-  "The version in `version.edn` (e.g. \"v7.1.5\"), or nil."
-  []
-  (some-> (io/resource "version.edn") slurp edn/read-string :version str))
-
 (defn- versioned-db-path
   "Puts the database file in a folder named for `version`, so JARs of
   different versions never share one: `~/.behave/db.sqlite` becomes
@@ -52,7 +45,7 @@
   "The configured database, moved to a per-version folder when run as a JAR."
   []
   (let [db-config (get-config :database :config)
-        version   (app-version)]
+        version   (instance/app-version)]
     (if (and version (get-config :client :jar-local?))
       (update-in db-config [:store :path] versioned-db-path version)
       db-config)))
@@ -81,23 +74,12 @@
 
 ;;; Single Instance
 
-(defn- port-in-use?
-  "True when something accepts connections on localhost `port`."
+(defn- open-running!
+  "Opens a new browser tab on the Behave of this version serving `port`."
   [port]
-  (try
-    (with-open [_ (Socket. "localhost" (int port))] true)
-    (catch IOException _ false)))
-
-(defn- claim-port!
-  "True when this JAR may serve `port`. When Behave is already running there,
-  opens a new browser tab on it instead."
-  [port]
-  (if (port-in-use? port)
-    (let [url (format "http://localhost:%s" port)]
-      (log-str "Behave is already running, opening " url)
-      (browse-url url)
-      false)
-    true))
+  (let [url (format "http://localhost:%s" port)]
+    (log-str "Behave " (instance/app-version) " is already running, opening " url)
+    (browse-url url)))
 
 ;;; Server
 
@@ -119,17 +101,20 @@
       (browse-url (format "http://localhost:%s" http-port)))))
 
 (defn start-server!
-  "Starts the Behave7 Application server. Returns false when a local JAR
-  leaves the port to a Behave that is already running."
+  "Starts the server. Returns false when a local JAR opens a tab on a running
+  server of its own version instead."
   []
   (init-config!)
   (enrich-config!)
   (let [mode      (get-config :server :mode)
         http-port (or (get-config :server :http-port) 8080)]
     (start-logging! (get-config :logging))
-    (if (and (get-config :client :jar-local?) (not (claim-port! http-port)))
-      false
-      (do (serve! mode http-port)
+    (if-let [running (and (get-config :client :jar-local?) (instance/running-port))]
+      (do (open-running! running)
+          false)
+      (do (serve! mode (if (get-config :client :jar-local?)
+                         (instance/free-port http-port)
+                         http-port))
           true))))
 
 (defn -main

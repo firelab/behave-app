@@ -2,6 +2,7 @@
   (:require [behave-routing.main               :refer [routes]]
             [behave.download-vms               :refer [export-from-vms export-images-from-vms]]
             [behave.init                       :refer [init-handler]]
+            [behave.instance                   :as instance]
             [behave.open                       :refer [open-handler]]
             [behave.save                       :refer [save-handler]]
             [behave.shutdown                   :as shutdown]
@@ -55,6 +56,7 @@
                        (and (:figwheel? request)
                             (str/starts-with? uri "/api/test"))
                        #'render-tests-page
+                       (str/starts-with? uri "/api/version")   #'instance/version-handler
                        (str/starts-with? uri "/api/heartbeat") #'shutdown/heartbeat-handler
                        (str/starts-with? uri "/api/close")    #'shutdown/close-handler
                        (match-route routes uri)              (render-page (match-route routes uri))
