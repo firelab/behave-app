@@ -92,13 +92,13 @@
   (let [mode      (get-config :server :mode)
         http-port (or (get-config :server :http-port) 8080)]
     (start-logging! (get-config :logging))
-    (if-let [running (and (get-config :client :jar-local?) (instance/running-port))]
-      (do (open-running! running)
-          false)
-      (do (serve! mode (if (get-config :client :jar-local?)
-                         (instance/free-port http-port)
-                         http-port))
-          true))))
+    (let [{:keys [running free]} (when (get-config :client :jar-local?)
+                                    (instance/find-port http-port))]
+      (if running
+        (do (open-running! running)
+            false)
+        (do (serve! mode (or free http-port))
+            true)))))
 
 (defn -main
   "Server start method."
