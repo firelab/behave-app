@@ -1,12 +1,12 @@
 (ns behave.server
   (:gen-class)
   (:require [behave.handlers      :refer [server-handler-stack vms-sync!]]
+            [behave.init          :refer [versioned-database-config]]
             [behave.instance      :as instance]
             [behave.shutdown      :as shutdown]
             [behave.store         :as store]
             [clojure.java.browse  :refer [browse-url]]
             [clojure.java.io      :as io]
-            [clojure.string       :as str]
             [config.interface     :refer [get-config load-config merge-config!]]
             [file-utils.interface :refer [os-path]]
             [logging.interface    :as l :refer [log-str]]
@@ -32,23 +32,6 @@
                     :client {:jar-local? (server-jar?)}})))
 
 ;;; Database
-
-(defn- versioned-db-path
-  "Puts the database file in a folder named for `version`, so JARs of
-  different versions never share one: `~/.behave/db.sqlite` becomes
-  `~/.behave/v7.1.5/db.sqlite`."
-  [path version]
-  (let [f (io/file path)]
-    (str (io/file (.getParent f) (str/replace version #"[^A-Za-z0-9._-]" "_") (.getName f)))))
-
-(defn- versioned-database-config
-  "The configured database, moved to a per-version folder when run as a JAR."
-  []
-  (let [db-config (get-config :database :config)
-        version   (instance/app-version)]
-    (if (and version (get-config :client :jar-local?))
-      (update-in db-config [:store :path] versioned-db-path version)
-      db-config)))
 
 (defn init-db!
   "Initialize DB using configuration."

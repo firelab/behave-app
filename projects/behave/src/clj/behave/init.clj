@@ -1,8 +1,10 @@
 (ns behave.init
-  (:require [behave.open                :refer [current-worksheet-atom]]
+  (:require [behave.instance            :as instance]
+            [behave.open                :refer [current-worksheet-atom]]
             [behave.store               :as store]
             [clojure.java.io            :as io]
-            [config.interface           :refer [get-config load-config]]
+            [clojure.string             :as str]
+            [config.interface           :refer [get-config]]
             [datom-compressor.interface :as c]
             [datom-store.main           :as s]
             [file-utils.interface       :refer [os-path]]
@@ -12,15 +14,28 @@
 
 ;;; Helpers
 
-(defn- resource [s]
-  (.getResource (ClassLoader/getSystemClassLoader) s))
+(defn- versioned-db-path
+  "Puts the database file in a folder named for `version`, so JARs of
+  different versions never share one: `~/.behave/db.sqlite` becomes
+  `~/.behave/v7.1.5/db.sqlite`."
+  [path version]
+  (let [f (io/file path)]
+    (str (io/file (.getParent f) (str/replace version #"[^A-Za-z0-9._-]" "_") (.getName f)))))
+
+(defn versioned-database-config
+  "The configured database, moved to a per-version folder when run as a JAR."
+  []
+  (let [db-config (get-config :database :config)
+        version   (instance/app-version)]
+    (if (and version (get-config :client :jar-local?))
+      (update-in db-config [:store :path] versioned-db-path version)
+      db-config)))
 
 (defn init! []
-  (load-config (resource "config.edn"))
-  (let [config (update-in (get-config :database :config)
+  (let [config (update-in (versioned-database-config)
                           [:store :path]
                           os-path)]
-    (log-str "LOADED CONFIG" (get-config :database :config))
+    (log-str "LOADED CONFIG" config)
     (io/make-parents (get-in config [:store :path]))
     (store/connect! config)))
 
