@@ -15,8 +15,9 @@
 (def ^:private CHECK-MS 2000)
 (def ^:private CLOSE-GRACE-MS 5000)
 (def ^:private PAGE-LOAD-MS 60000)
-;; Browsers may run a hidden tab's timers only once a minute
-(def ^:private TAB-TIMEOUT-MS 150000)
+(def ^:private STARTUP-MS 150000)
+;; Heartbeats come from a worker every 10 s, so this allows a few to go missing
+(def ^:private TAB-TIMEOUT-MS 45000)
 
 ;;; State
 
@@ -93,9 +94,9 @@
 
 (defn watch!
   "Exits the JVM once no browser tab is left. The first tab has
-  `TAB-TIMEOUT-MS` to open."
+  `STARTUP-MS` to open."
   []
-  (reset! *state {:tabs {} :closed #{} :loading [] :hold-until (+ (now-ms) TAB-TIMEOUT-MS)})
+  (reset! *state {:tabs {} :closed #{} :loading [] :hold-until (+ (now-ms) STARTUP-MS)})
   (go-loop [last-check (now-ms)]
     (<! (timeout CHECK-MS))
     (let [now (now-ms)]

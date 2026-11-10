@@ -63,19 +63,28 @@
 (defn- report-tab! [tab-id event]
   (.sendBeacon js/navigator (str "/api/" event "?id=" tab-id)))
 
+(defn- heartbeat-worker
+  "Starts a worker that reports tab `tab-id` in now and every `HEARTBEAT-MS`.
+  The page's own timers pause while a \"Leave page?\" prompt is open and slow
+  down in a background tab; a worker's timers are meant not to."
+  [tab-id]
+  (let [url  (str (.-origin js/location) "/api/heartbeat?id=" tab-id)
+        src  (str "const beat = () => fetch('" url "', {method: 'POST'}).catch(() => {});"
+                  "beat(); setInterval(beat, " HEARTBEAT-MS ");")
+        blob (js/Blob. #js [src] #js {:type "text/javascript"})]
+    (js/Worker. (js/URL.createObjectURL blob))))
+
 (defn- start-heartbeat!
   "Reports in as a new tab now and every `HEARTBEAT-MS`."
   [*tab]
   (let [tab-id (rand-int 1000000000)]
-    (report-tab! tab-id "heartbeat")
-    (reset! *tab {:id       tab-id
-                  :interval (js/setInterval #(report-tab! tab-id "heartbeat") HEARTBEAT-MS)})))
+    (reset! *tab {:id tab-id :worker (heartbeat-worker tab-id)})))
 
 (defn- stop-heartbeat!
   "Stops the heartbeat and reports the tab closed."
   [*tab]
-  (let [{:keys [id interval]} @*tab]
-    (js/clearInterval interval)
+  (let [{:keys [id worker]} @*tab]
+    (.terminate worker)
     (report-tab! id "close")))
 
 (defn- watch-tab!
