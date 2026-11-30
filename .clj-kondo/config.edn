@@ -22,7 +22,8 @@
 
  ;; Vendored third-party code (patched posh/plugin_base.cljc) — kept
  ;; byte-for-byte diffable against upstream, so it isn't held to our lint.
- :output {:exclude-files ["projects/behave/src/cljs/posh/"]}
+ ;; Brick templates use `__name__` placeholder namespaces.
+ :output {:exclude-files ["projects/behave/src/cljs/posh/" "scripts/templates/"]}
 
  :lint-as {;; Herb
            herb.core/defglobal                clojure.core/def

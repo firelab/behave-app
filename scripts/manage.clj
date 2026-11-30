@@ -14,7 +14,9 @@
   [basedir]
   (io/file "scripts" "templates" basedir))
 
-(defn replace-filename [f dir replacement]
+(defn replace-filename
+  "Destination for template file `f` under `dir`, named for `replacement`."
+  [f dir replacement]
   (let [snake (str/replace replacement #"-" "_")
         depth (count (str/split (str (template-dir dir)) #"\/"))]
     (as-> f %
@@ -33,11 +35,17 @@
                     (io/make-parents new-file)
                     (spit new-file contents))) files))))
 
-(defn new-component [component]
+(defn new-component
+  "Scaffolds `components/<component>`."
+  [component]
   (copy-template "components" component))
 
-(defn new-base [base]
+(defn new-base
+  "Scaffolds `bases/<base>`."
+  [base]
   (copy-template "bases" base))
 
-(defn new-project [project]
+(defn new-project
+  "Scaffolds `projects/<project>`."
+  [project]
   (copy-template "projects" project))
