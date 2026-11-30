@@ -26,7 +26,9 @@
 (defn- resource [s]
   (.getResource (ClassLoader/getSystemClassLoader) s))
 
-(defn init! []
+(defn init!
+  "Loads config.edn and connects to the worksheet store."
+  []
   (load-config (resource "config.edn"))
   (let [config (store/db-config)]
     (log-str "LOADED CONFIG" (get-config :database :config))
@@ -40,7 +42,9 @@
       (io/delete-file (get-in config [:store :path]) true))
     (store/connect! config)))
 
-(defn init-handler [{:keys [request-method accept] :as req}]
+(defn init-handler
+  "`GET /api/init`: reconnects and returns the worksheet datoms."
+  [{:keys [request-method accept] :as req}]
   (log-str "Request Received:" (select-keys req [:uri :request-method :params]))
   (let [res-type (or (mime->type accept) :edn)]
     (when (= request-method :get)
