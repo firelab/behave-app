@@ -3,9 +3,7 @@
 
    This namespace handles verifying that expected input groups are displayed
    in the Inputs tab of the worksheet wizard."
-  (:require [clojure.string     :as str]
-            [cucumber.webdriver :as w]
-            [steps.helpers      :as h]))
+  (:require [steps.helpers :as h]))
 
 ;;; =============================================================================
 ;;; Private Helper Functions
