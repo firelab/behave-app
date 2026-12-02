@@ -10,14 +10,14 @@ Feature: Surface Input - Wind and Slope -> Wind and slope are
       | Wind and Slope | Wind and slope are |
 
     Examples: This scenario is repeated for each of these rows
-      | submodule     | group               | value                      |
-      | Fire Behavior | Direction Mode      | Heading, Flanking, Backing |
-      | Fire Behavior | Direction Mode      | Direction of Interest      |
-      | Fire Behavior | Direction Mode      | Heading                    |
-      | Size          | Surface - Fire Size | Spread Distance            |
-      | Size          | Surface - Fire Size | Fire Area                  |
-      | Size          | Surface - Fire Size | Fire Perimeter             |
-      | Size          | Surface - Fire Size | Length-to-Width Ratio      |
+      | submodule     | group               | value                 |
+      | Fire Behavior | Surface Fire        | Rate of Spread        |
+      | Fire Behavior | Surface Fire        | Flame Length          |
+      | Fire Behavior | Surface Fire        | Fireline Intensity    |
+      | Size          | Surface - Fire Size | Spread Distance       |
+      | Size          | Surface - Fire Size | Fire Area             |
+      | Size          | Surface - Fire Size | Fire Perimeter        |
+      | Size          | Surface - Fire Size | Length-to-Width Ratio |
 
   @core
   Scenario Outline: Wind and slope are is displayed with Surface & Crown outputs
