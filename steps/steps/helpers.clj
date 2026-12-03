@@ -259,16 +259,10 @@
 ;;; Output Selection
 ;;; =============================================================================
 
-(defn select-output
-  "Select an output in the wizard outputs section.
-
-   Args:
-     driver - WebDriver instance
-     output - Name of the output to select"
-  [driver output]
-  (-> (find-element driver {:css ".wizard-group__outputs"})
-      (find-element {:text output})
-      (e/click!)))
+(defn output-selector
+  "Selector for the `output` label within the wizard's outputs (not the help area)."
+  [output]
+  {:xpath (str "//div[contains(@class,'wizard-group__outputs')]//*[text()=\"" output "\"]")})
 
 ;;; =============================================================================
 ;;; Button Operations
@@ -294,6 +288,11 @@
    scrolls the element into view and falls back to a JS click on interception."
   [driver selector-map]
   (retry-on-stale #(e/click! (find-element driver selector-map))))
+
+(defn select-output
+  "Click the `output` label in the wizard's outputs, retrying if it re-renders."
+  [driver output]
+  (click-el! driver (output-selector output)))
 
 (defn click-highlighted-button
   "Click the highlighted button in the current view.
