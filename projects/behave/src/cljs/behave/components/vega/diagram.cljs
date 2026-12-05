@@ -224,29 +224,33 @@
                        :description "diagram"
                        :width       width
                        :height      height
-                       :encoding    {:x       {:axis  {:title       (if (:units x-axis)
-                                                                      (str (:title x-axis "x") " (" (:units x-axis) ")")
-                                                                      (:title x-axis "x"))
-                                                       :titleAnchor "start"
-                                                       :titleAlign  "left"
-                                                       :labels      (not hide-axis-numbers?)
-                                                       :grid        (not hide-axis-numbers?)
-                                                       :offset      (compute-axis-offset (:domain y-axis)
-                                                                                         height)
-                                                       :tickMinStep (or (:tick-min-step x-axis) 1)}
+                       :encoding    {:x       {:axis  {:title         (if (:units x-axis)
+                                                                        (str (:title x-axis "x") " (" (:units x-axis) ")")
+                                                                        (:title x-axis "x"))
+                                                       :titleX        (+ width 8)
+                                                       :titleY        0
+                                                       :titleAlign    "left"
+                                                       :titleBaseline "middle"
+                                                       :labels        (not hide-axis-numbers?)
+                                                       :grid          (not hide-axis-numbers?)
+                                                       :offset        (compute-axis-offset (:domain y-axis)
+                                                                                           height)
+                                                       :tickMinStep   (or (:tick-min-step x-axis) 1)}
                                                :scale {:domain (:domain x-axis)}}
-                                     :y       {:axis  {:title       (when-not (:pos-label y-axis)
-                                                                      (if (:units y-axis)
-                                                                        (str (:title y-axis "y") " (" (:units y-axis) ")")
-                                                                        (:title y-axis "y")))
-                                                       :titleAnchor "end"
-                                                       :titleAngle  0
-                                                       :titleAlign  "left"
-                                                       :labels      (not hide-axis-numbers?)
-                                                       :grid        (not hide-axis-numbers?)
-                                                       :offset      (compute-axis-offset (:domain x-axis)
-                                                                                         width)
-                                                       :tickMinStep (or (:tick-min-step y-axis) 1)}
+                                     :y       {:axis  {:title         (when-not (:pos-label y-axis)
+                                                                        (if (:units y-axis)
+                                                                          (str (:title y-axis "y") " (" (:units y-axis) ")")
+                                                                          (:title y-axis "y")))
+                                                       :titleX        0
+                                                       :titleY        -8
+                                                       :titleAngle    0
+                                                       :titleAlign    "center"
+                                                       :titleBaseline "bottom"
+                                                       :labels        (not hide-axis-numbers?)
+                                                       :grid          (not hide-axis-numbers?)
+                                                       :offset        (compute-axis-offset (:domain x-axis)
+                                                                                           width)
+                                                       :tickMinStep   (or (:tick-min-step y-axis) 1)}
                                                :scale {:domain (:domain y-axis)}}
                                      :color   {:type   "nominal"
                                                :scale  {:domain []
@@ -310,9 +314,9 @@
         [y-min y-max] (:domain y-axis)
         spec          (cond-> spec
                         (:pos-label y-axis)
-                        (update :layer conj (axis-end-label (:pos-label y-axis) y-max "top" 2))
+                        (update :layer conj (axis-end-label (:pos-label y-axis) y-max "bottom" -6))
                         (:neg-label y-axis)
-                        (update :layer conj (axis-end-label (:neg-label y-axis) y-min "bottom" -2)))]
+                        (update :layer conj (axis-end-label (:neg-label y-axis) y-min "top" 6)))]
     [:div
      [vega-box spec nil nil
       {:selection      {:param  "visible_series"
