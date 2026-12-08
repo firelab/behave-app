@@ -256,21 +256,6 @@
       (wait-for-wizard driver))))
 
 ;;; =============================================================================
-;;; Output Selection
-;;; =============================================================================
-
-(defn select-output
-  "Select an output in the wizard outputs section.
-
-   Args:
-     driver - WebDriver instance
-     output - Name of the output to select"
-  [driver output]
-  (-> (find-element driver {:css ".wizard-group__outputs"})
-      (find-element {:text output})
-      (e/click!)))
-
-;;; =============================================================================
 ;;; Button Operations
 ;;; =============================================================================
 
@@ -332,6 +317,23 @@
   ([driver] (click-enabled-next! driver 10000))
   ([driver timeout-ms]
    (let [selector-map {:css ".wizard-navigation__next .button--highlight:not([disabled])"}]
+     (wait-for-element-by-selector driver selector-map timeout-ms)
+     (click-el! driver selector-map))))
+
+;;; =============================================================================
+;;; Output Selection
+;;; =============================================================================
+
+(defn select-output!
+  "Select an output in the wizard outputs section (not the help area).
+
+   Args:
+     driver - WebDriver instance
+     output - Name of the output to select
+     timeout-ms - Max wait for the output to appear (default 10000)"
+  ([driver output] (select-output! driver output 10000))
+  ([driver output timeout-ms]
+   (let [selector-map {:xpath (str "//div[contains(@class,'wizard-group__outputs')]//*[text()=\"" output "\"]")}]
      (wait-for-element-by-selector driver selector-map timeout-ms)
      (click-el! driver selector-map))))
 
