@@ -187,6 +187,8 @@
   [params]
   (let [params (js->clj params :keywordize-keys true)]
     (logger/install-re-frame-loggers!)
+    (when (:jar-local? params)
+      (logger/forward-to-server!))
     (reset! route-params-atom params)
     (rf/dispatch-sync [:initialize])
     (rf/dispatch-sync [:state/set :app-version (:app-version params)])

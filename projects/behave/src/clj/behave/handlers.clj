@@ -1,5 +1,6 @@
 (ns behave.handlers
   (:require [behave-routing.main               :refer [routes]]
+            [behave.client-log                 :refer [client-log-handler]]
             [behave.download-vms               :refer [export-from-vms export-images-from-vms]]
             [behave.init                       :refer [init-handler]]
             [behave.instance                   :as instance]
@@ -59,6 +60,7 @@
                        (str/starts-with? uri "/api/version")   #'instance/version-handler
                        (str/starts-with? uri "/api/heartbeat") #'shutdown/heartbeat-handler
                        (str/starts-with? uri "/api/close")    #'shutdown/close-handler
+                       (str/starts-with? uri "/api/browser-log") #'client-log-handler
                        (match-route routes uri)              (render-page (match-route routes uri))
                        :else                                 (not-found "404 Not Found"))]
     (next-handler request)))
