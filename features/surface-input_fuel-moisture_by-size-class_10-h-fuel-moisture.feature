@@ -46,7 +46,6 @@ Feature: Surface Input - Fuel Moisture -> By Size Class -> 10-h Fuel Moisture
       | Fuel Model | Standard | Fuel Model | GR8/108 - High load, very coarse, humid climate grass (Dynamic)                                                   |
       | Fuel Model | Standard | Fuel Model | GR9/109 - Very high load, humid climate grass (Dynamic)                                                           |
       | Fuel Model | Standard | Fuel Model | FB11/11 - Light logging slash (Static)                                                                            |
-      | Fuel Model | Standard | Fuel Model | V-Hb/110 - Short Grass, < 0.5 m (Dynamic)                                                                         |
       | Fuel Model | Standard | Fuel Model | V-Ha/111 - Tall Grass, > 0.5 m (Dynamic)                                                                          |
       | Fuel Model | Standard | Fuel Model | FB12/12 - Medium logging slash (Static)                                                                           |
       | Fuel Model | Standard | Fuel Model | GS2/122 - Moderate load, dry climate grass-shrub (Dynamic)                                                        |
@@ -62,11 +61,11 @@ Feature: Surface Input - Fuel Moisture -> By Size Class -> 10-h Fuel Moisture
       | Fuel Model | Standard | Fuel Model | SH7/147 - Very high load, dry climate shrub (Static)                                                              |
       | Fuel Model | Standard | Fuel Model | SH8/148 - High load, humid climate shrub (Static)                                                                 |
       | Fuel Model | Standard | Fuel Model | SH9/149 - Very high load, humid climate shrub (Dynamic)                                                           |
-      | Fuel Model | Standard | Fuel Model | SCAL17/150 - Chamise with Moderate Load Grass, 4 feet (Static)                                                    |
-      | Fuel Model | Standard | Fuel Model | SCAL15/151 - Chamise with Low Load Grass, 3 feet (Static)                                                         |
-      | Fuel Model | Standard | Fuel Model | SCAL16/152 - North Slope Ceanothus with Moderate Load Grass (Static)                                              |
-      | Fuel Model | Standard | Fuel Model | SCAL14/153 - Manzanita/Scrub Oak with Low Load Grass (Static)                                                     |
-      | Fuel Model | Standard | Fuel Model | SCAL18/154 - Coastal Sage/Buckwheat Scrub with Low Load Grass (Static)                                            |
+      | Fuel Model | Standard | Fuel Model | SCAL150/150 - Chamise with Moderate Load Grass, 4 feet (Static)                                                   |
+      | Fuel Model | Standard | Fuel Model | SCAL151/151 - Chamise with Low Load Grass, 3 feet (Static)                                                        |
+      | Fuel Model | Standard | Fuel Model | SCAL152/152 - North Slope Ceanothus with Moderate Load Grass (Static)                                             |
+      | Fuel Model | Standard | Fuel Model | SCAL153/153 - Manzanita/Scrub Oak with Low Load Grass (Static)                                                    |
+      | Fuel Model | Standard | Fuel Model | SCAL154/154 - Coastal Sage/Buckwheat Scrub with Low Load Grass (Static)                                           |
       | Fuel Model | Standard | Fuel Model | V-MH/155 - Short Green Shrub < 1 m With Grass, Discontinuous (< 1 m) often discontinuous and with grass (Dynamic) |
       | Fuel Model | Standard | Fuel Model | V-MMb/156 - Short Shrub < 1 m, Low Dead Fraction and/or Thick Foliage (Static)                                    |
       | Fuel Model | Standard | Fuel Model | V-MAb/157 - Short Shrub < 1 m, High Dead Fraction and/or Thin Fuel (Static)                                       |
