@@ -1,0 +1,160 @@
+#+TITLE: Dependency vulnerability triage
+#+DATE: 2026-12-17
+
+Branch ~rj-dependency-vulns~ (from ~origin/main~ e5122032). The counts below
+were taken on 2026-12-17.
+
+* Sources
+
+1. *GitHub Dependabot* (~gh api repos/firelab/behave-app/dependabot/alerts~,
+   state=open): 221 alerts (29 critical, 106 high, 54 medium, 32 low).
+   Every one is an npm alert in ~bases/behave_components~ (105 on
+   ~package-lock.json~, 116 on ~yarn.lock~). Dependabot doesn't scan
+   ~deps.edn~, so *the JVM dependencies that actually run in production
+   weren't covered at all*.
+2. *OSV.dev* (~api.osv.dev/v1/querybatch~) against the resolved Maven
+   classpath (~clojure -X:deps list~) of ~projects/behave~ and
+   ~projects/behave_cms~. These are the deps that end up in the uberjars.
+   Counts are unique (package, advisory) pairs.
+3. *OSV.dev* for the JS that ships in the browser bundles: the CLJSJS jars
+   (react, react-dom, vega, vega-lite, vega-embed) and vendored files under
+   ~resources/public/js~ (katex 0.15.3).
+
+* What ships where
+
+| Artefact                          | Built from                                             | Exposure                  |
+|-----------------------------------+--------------------------------------------------------+---------------------------|
+| Behave server JVM (+ Conveyor desktop builds) | ~projects/behave/deps.edn~ (uberjar ~behave7.jar~) | public internet; desktop  |
+| Behave CMS JVM                    | ~projects/behave_cms/deps.edn~                         | public internet (editors) |
+| Browser bundles (Behave, CMS)     | ClojureScript ~:advanced~ + CLJSJS jars + vendored JS  | every visitor             |
+| Storybook for behave-components   | ~bases/behave_components/package.json~ + lockfiles     | *not shipped*: dev only, no CI job |
+
+Nothing in ~bases/behave_components/package.json~ reaches a shipped artefact.
+The CLJS builds don't use ~:npm-deps~ / ~:target :bundle~, so React comes from
+~cljsjs/react~. No workflow in ~.github/workflows~ runs npm, yarn or Storybook.
+
+* Counts by severity
+
+** Shipped code (Maven, OSV)
+
+| Project / JVM | Critical | High | Moderate | Low | Total |
+|---------------+----------+------+----------+-----+-------|
+| Behave: before |        3 |   26 |       22 |   6 |    57 |
+| Behave: after  |        0 |    2 |        2 |   4 |     8 |
+| CMS: before    |        4 |   50 |       45 |   9 |   108 |
+| CMS: after     |        1 |   21 |       23 |   7 |    52 |
+
+Browser JS: vega 5.25.0 (2 high, 3 moderate across vega and vega-functions)
+and katex 0.15.3 (5 advisories) are unchanged; see "Deferred".
+
+** Not shipped (Dependabot, npm, Storybook tooling)
+
+| Manifest                  | Critical | High | Medium | Low | Total |
+|---------------------------+----------+------+--------+-----+-------|
+| package-lock.json: before |       14 |   49 |     26 |  16 |   105 |
+| package-lock.json: after  |        0 |   23 |      8 |   2 |    33 |
+| yarn.lock: before         |       15 |   57 |     28 |  16 |   116 |
+| yarn.lock: after          |        1 |   28 |      9 |   2 |    40 |
+| *Total before*            |       29 |  106 |     54 |  32 |   221 |
+| *Total after*             |        1 |   51 |     17 |   4 |    73 |
+
+"After" is computed locally from each alert's vulnerable range against every
+resolved copy of the package in the regenerated lockfile. The script reproduces
+Dependabot's own "before" counts exactly. GitHub updates the alerts only once
+this reaches the default branch.
+
+* Alert groups
+
+** Shipped: fixed
+
+| Group | Was | Now | Where | Advisories (sev) | Commit |
+|-------+-----+-----+-------+------------------+--------|
+| Jetty (via ring-jetty-adapter) | 9.4.51 | 12.1.14 (ring 1.15.6) | both JVMs | request smuggling CVE-2026-2332 (H), GzipHandler CVE-2024-13009 (H), 5 M/L | 51b97f01 |
+| commons-fileupload (via ring-core) | 1.5 | fileupload2-core 2.0.0-M5 | both | CVE-2025-48976 (H) | 51b97f01 |
+| clojure | 1.11.1 | 1.11.4 | both | CVE-2024-22871 (H) | 0441f623 |
+| logback (triangulum > s3-wagon-private) | 1.0.12 | 1.2.13 | both | CVE-2017-5929 (C), CVE-2023-6378 (H), CVE-2021-42550 (M) | ba100033 |
+| jackson core/databind/cbor/smile | 2.12.4 / 2.14.2 | 2.18.11 | both | 11 H, 7 M | 6439d4e5 |
+| pgjdbc (triangulum; CMS Datomic storage) | 42.6.0 | 42.7.12 | both | CVE-2024-1597 (C), CVE-2026-42198 (H), CVE-2026-54291 (H) | 0b569596, b8825ad8 |
+| jsoup (hickory; triangulum) | 1.12.1 | 1.23.2 | both | 2 H, 1 M | 2d9ba8d4 |
+| snakeyaml (markdown-clj > clj-yaml) | 1.26 | 2.3 (clj-yaml 1.0.29) | both | CVE-2022-1471 (H), CVE-2022-25857 (H), 5 M | 009405f4 |
+| commons-compress (CMS, me.raynes/fs) | 1.8 | 1.28.0 | CMS | 4 H, 2 M | 3f456835 |
+| commons-lang3 (CMS) | 3.12.0 | 3.18.0 | CMS | 1 M | 3f456835 |
+| plexus-utils (triangulum) | 3.4.1 | 3.6.1 | both | 1 H | 3f456835 |
+| jakarta.mail (triangulum > postal) | 1.6.5 | 1.6.8 | Behave | 1 M | 3f456835 |
+| guava | 31.0.1-jre / 31.1-android | 33.7.2-jre | both | 1 H, 1 M, 1 L | 91dd167e |
+| nippy (datahike > carmine) | 2.14.0 | 2.14.2 | CMS | CVE-2020-24164 (H) | 0114f58f |
+
+All of these are pinned as top-level deps in both project ~deps.edn~ files,
+under a ";; Security pins" comment. Ring and Clojure are bumped in place
+in every brick that declares them. triangulum's sha is *unchanged*: another
+branch upgrades triangulum, and once it lands these pins should be re-checked
+and dropped where they're no longer needed.
+
+** Shipped: deferred
+
+| Group | Version | Where | Advisories | Why deferred |
+|-------+---------+-------+------------+--------------|
+| netty (Datomic peer > ActiveMQ Artemis client) | 4.1.100 | CMS | 1 C (SNI routing bypass), 12 H, 16 M, 2 L | Client-side transport from the peer to the Datomic transactor. The SNI and HTTP-codec bugs are server-side or HTTP features the peer doesn't expose to the internet. The fix is a Datomic peer *and transactor* upgrade (peer 1.0.7745 is available), which needs real infrastructure to test. Recommended as a follow-up. |
+| commons-beanutils (same path) | 1.9.4 | CMS | CVE-2025-48734 (H) | Same Datomic/Artemis path; inputs are transactor config, not user data. Upgrade with Datomic. |
+| h2 (datomic-store) | 2.1.214 | CMS | CVE-2022-45868 (H) | Only exploitable through the H2 web console / CLI password argument, which the CMS doesn't run. Upgrade with Datomic. |
+| lz4 / lz4-java / snappy (datahike) | 1.3 / 1.7.1 / 0.4 | CMS | 5 H, 5 M, 1 L | Reachable only by decompressing attacker-supplied data in datahike storage. ~net.jpountz.lz4/lz4~ 1.3 and ~org.lz4/lz4-java~ hold the same classes, so a version pin alone wouldn't reliably take effect: it needs exclusions on datahike. Datahike looks barely used by the CMS (only ~behave.schema.queries~ requires it); consider removing it. |
+| aws-java-sdk-s3 (triangulum) | 1.12.49 | both | CVE-2022-31159 (H) | Path traversal in ~TransferManager.downloadDirectory~, which the apps don't call. Bumping one AWS module means bumping the whole SDK family, so this is left to the triangulum upgrade. |
+| ion-java (triangulum) | 1.0.2 | both | CVE-2024-21634 (H) | No fix under ~software.amazon.ion~ (it moved to ~com.amazon.ion~). Left to the triangulum upgrade. |
+| logback moderate/low | 1.2.13 | both | 2 M, 4 L | Need logback 1.3+/1.5+, which is an slf4j-2 provider and would replace ~slf4j-nop~ (a change to logging behaviour). logback is only on the classpath via triangulum's S3 wagon; consider excluding it there. |
+| vega (CLJSJS) | 5.25.0 | Behave browser | CVE-2025-59840 (H, needs ~VEGA_DEBUG~), CVE-2025-66648 (H), 3 M (XSS) | Specs are built by the app from the user's own worksheet, so it's self-XSS at most. CLJSJS has nothing newer than 5.25.0-0; fixing it means vendoring vega 6.x as a foreign lib. |
+| katex (vendored ~katex.min.js~) | 0.15.3 | both browsers | 5 advisories | Input is CMS-authored help content. Replace ~katex.min.js~ along with its CSS/fonts in a separate change. |
+
+** Not shipped (Storybook tooling): fixed
+
+~npm audit fix --package-lock-only --lockfile-version 2~ (no ~--force~), which
+also brings ~yarn.lock~ back in line. Commit 04ef7521. All 14 critical alerts
+on ~package-lock.json~ are fixed (handlebars, @babel/traverse, loader-utils,
+pbkdf2, sha.js, cipher-base, elliptic, form-data, cross-spawn, proxy-addr), as
+are 25 high, 16 medium and 14 low. Checked that ~npm ci~, ~shadow-cljs compile
+stories~ and ~build-storybook~ still work (same output file count),
+~npm ls --all~ is clean, and ~yarn install --frozen-lockfile~ accepts the new
+yarn.lock.
+
+** Not shipped (Storybook tooling): deferred
+
+| Package | Open alerts (npm / yarn) | Why |
+|---------+--------------------------+-----|
+| tar | 18 / 25 incl. 1 critical (yarn) | Fixes need tar 7.x. The repo's own ~"tar": "^6.2.1"~ override/resolution pins 6.x, and 6.2.1 is the last 6.x. |
+| braces, serialize-javascript, webpack-dev-middleware, postcss, glob, uuid | 12 per lockfile | Pulled in by Storybook 6 / webpack 4; the fix is Storybook 8+ (a major). |
+| ip | 1 H each | No patched release exists. |
+| @babel/core, elliptic | 1 L each | Low; no in-range fix. |
+
+Recommendation: move Storybook to 8+ (or drop it if it's no longer used).
+That would clear essentially all of the remaining npm alerts.
+
+* Verification (each group)
+
+Baseline and after every group (scripts in the session scratch dir):
+- Brick CLJ tests (cognitect test-runner over the ~:test~ alias paths):
+  8 tests, 29 assertions, 0 failures, both before and after.
+  (~bb test:clj~ isn't on ~main~; it exists only on other branches.)
+- ~behave.server~ / ~behave-cms.server~ load, plus a Jetty smoke test
+  (HTTP; HTTPS with the CMS's PKCS12/keystore-scan options; multipart upload),
+  a cheshire JSON/Smile round trip, the pgjdbc driver, hickory/jsoup
+  fragment and document round trips, markdown YAML front matter, a JavaMail
+  message, and a nippy freeze/thaw.
+- Both prod CLJS builds (~clojure -M:compile-cljs~): exit 0; warning lines
+  24 (Behave) / 18 (CMS), the same as the baseline.
+- clj-kondo on the project, server and markdown2hiccup sources: 0 errors,
+  123 warnings, the same as the baseline.
+
+* Smells and follow-ups
+
+- Dependabot doesn't cover ~deps.edn~: the JVM, the real attack surface, had
+  no automated scanning. Consider adding OSV-scanner, nvd-clojure or
+  clj-watson in CI.
+- ~bases/behave_components~ commits *three* lockfiles (~package-lock.json~,
+  ~yarn.lock~, ~bun.lockb~). ~bun.lockb~ is binary, isn't scanned, and is now
+  stale. Pick one package manager.
+- triangulum (pinned to an old sha) drags a Maven/S3/AWS/Postgres toolchain
+  into both runtime uberjars. Most of the pins here exist because of it.
+- datahike appears to be only a vestigial dependency of the CMS.
+- Jetty 12 is stricter about URI compliance (e.g. ambiguous encoded path
+  separators) than 9.4. Watch for 400s on unusual URLs after deploying.
+- ~node~ on the dev machine is a Bun shim; the npm work used Node 22 / npm 10
+  from nixpkgs (with ~--lockfile-version 2~ to keep the existing format).
