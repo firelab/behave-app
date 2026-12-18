@@ -1,0 +1,4 @@
+.env
+nginx/certs/
+nginx/auth/*
+!nginx/auth/.gitkeep

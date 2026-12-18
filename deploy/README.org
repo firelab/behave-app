@@ -1,0 +1,366 @@
+#+TITLE: Behave web stack in Docker
+#+AUTHOR: RJ Sheperd
+
+This directory builds the Behave web deployables from source and runs them,
+with their data stores, as one Docker Compose project (=behave-docker=). It is
+a step towards replacing the hand-built Ubuntu 20.04 VMs =behave= and
+=behave-staging=.
+
+* Contents
+| Path                                     | What it is                                                         |
+|------------------------------------------+--------------------------------------------------------------------|
+| =docker-compose.yml=                     | The stack                                                          |
+| =.env.example=                           | Every setting and secret; copy to =.env= (gitignored)              |
+| =app.Dockerfile= (+ =.dockerignore=)     | Multi-stage build of =behave= and =behave-cms= images              |
+| =app/entrypoint.sh=, =app/*.edn.tmpl=    | Renders =config.edn= from the environment and starts the JVM       |
+| =datomic/=                               | Datomic Pro 1.0.7075 transactor/console image (checksum-pinned)    |
+| =postgres/initdb/10-datomic.sh=          | Creates the =datomic= role, database and =datomic_kvs= table       |
+| =nginx/templates/behave.conf.template=   | TLS termination and host-based routing                             |
+| =scripts/dev-cert.sh=                    | Self-signed certificate (all hostnames below) for local/test use   |
+| =scripts/console-password.sh=            | Basic-auth login for the Datomic console                           |
+| =scripts/backup-datomic.sh=              | =pg_dump -Fc= of Datomic storage (same format as =bb dump=)        |
+| =scripts/restore-datomic.sh=             | Restores Datomic from a pg_dumpall, =.dump= or =.sql= of the VMs   |
+| =scripts/synthetic_cms_seed.clj=         | *Test only*: synthetic CMS database for smoke tests                |
+
+* Architecture
+
+#+begin_example
+                 host :443 / :80  (local default :8443 / :8080)
+                          |
+                    +-----------+
+                    |   nginx   |  TLS, http->https, Host-based routing
+                    +-----------+
+       BEHAVE_HOSTNAMES |        | CMS_HOSTNAMES       | CONSOLE_HOSTNAME (basic auth)
+                +--------+   +------------+   +-----------------+
+                | behave |-->| behave-cms |   | datomic-console | (profile "console")
+                +--------+   +------------+   +-----------------+
+   SQLite worksheets   VMS sync   | Datomic peer         |
+   (behave-data vol)   (HTTP)     v                      v
+                         +--------------------+
+                         | datomic-transactor |  Datomic Pro 1.0.7075
+                         +--------------------+
+                                  | SQL storage (table datomic_kvs)
+                            +------------+
+                            |  postgres  |  18.7 (pgdata vol)
+                            +------------+
+   network "frontend": nginx, behave, behave-cms, console
+   network "backend" (internal, no route out): postgres, transactor, behave-cms, console
+#+end_example
+
+| Service              | Image                                 | Data                       | Replaces on the VM                                   |
+|----------------------+---------------------------------------+----------------------------+------------------------------------------------------|
+| =nginx=              | =nginx:1.30.9-alpine= (digest-pinned) | certs (bind mount)         | nginx on 80/443                                      |
+| =behave=             | =behave-docker-behave=                | =behave-data=              | =clojure -M:production:server= in =projects/behave=  |
+| =behave-cms=         | =behave-docker-behave-cms=            | =cms-data=                 | the second JVM on staging (=behave-cms.server=)      |
+| =datomic-transactor= | =behave-docker-datomic:1.0.7075=      | none (state is in postgres)| =datomic.launcher=                                   |
+| =datomic-console=    | same image, =console= command         | none                       | =datomic.console=                                    |
+| =postgres=           | =postgres:18.7-trixie= (digest-pinned)| =pgdata=                   | PostgreSQL 12 + PostGIS 3                            |
+
+Only nginx publishes ports. Every app container runs as a non-root user
+(=sig-app= / =datomic=, uid 10001) on a read-only root filesystem with all
+capabilities dropped; =restart: unless-stopped= replaces the crontab
+start-up. Each service has a healthcheck, and start order follows
+=depends_on: condition: service_healthy=.
+
+** Hostnames
+One host runs the whole stack (today the =behave= VM runs both Behave and
+the CMS). nginx routes by =Host=; the lists are space-separated env vars.
+| Name                                 | Service      | Variable (default)                                                    |
+|--------------------------------------+--------------+-----------------------------------------------------------------------|
+| =behave.sig-gis.com=                 | =behave=     | =BEHAVE_HOSTNAMES= (=behave.sig-gis.com behave-classroom.sig-gis.com behave.localhost=) |
+| =behave-classroom.sig-gis.com=       | =behave=     | same list: an alias, same instance and data                           |
+| =firelab.sig-gis.com=                | =behave-cms= | =CMS_HOSTNAMES= (=firelab.sig-gis.com vms.localhost=)                 |
+| =firelab-dev.sig-gis.com= (dev host) | =behave-cms= | set =CMS_HOSTNAMES=firelab-dev.sig-gis.com= on that host              |
+| =datomic.localhost=                  | console      | =CONSOLE_HOSTNAME=                                                    |
+Unknown names fall through to Behave (the default server). =CMS_SITE_URL=
+(default =https://firelab.sig-gis.com=) is the base URL in CMS e-mails.
+
+Behave's VMS sync does *not* use the public name: its =:vms :url= is
+=http://behave-cms:8080= on the internal =frontend= network, so the sync
+request (and the token in its query string) never reaches nginx or leaves
+the host. Verified: a sync shows up in the CMS log and not in nginx's.
+
+** What the repository told us
+- *Datomic storage is SQL storage in Postgres* (confirmed):
+  =bases/datomic_store/config/datomic-sql.properties= (=protocol=sql=,
+  =jdbc:postgresql://localhost:5432/datomic=), the peer URI built in
+  =datomic-store.main/->datomic-uri=, and =bb dump= / =bb restore=, which
+  =pg_dump= / =pg_restore= the =datomic= database. The Datomic database name
+  is =behave= (=development/datomic_migrate.clj=); set =DATOMIC_DB_NAME= if
+  production differs.
+- *PostGIS is not used.* No source, SQL or migration references it; Datomic
+  only needs one plain table. So the stack uses the stock =postgres= image.
+  If the production dump contains =CREATE EXTENSION postgis=, either drop
+  that from the dump or switch the image to =postgis/postgis:18-3.x=.
+- *The Behave web app does not use Datomic or Postgres.* =behave.server=
+  keeps worksheets in a SQLite file (DataScript + =datascript-storage-sql=)
+  and reads the VMS content from =public/layout.msgpack=, which it pulls from
+  the CMS (=/api/vms-sync=). Only the CMS talks to Datomic.
+- *The WASM library is not built here.* =behave-min.js= / =behave-min.wasm=
+  are committed in =projects/behave/resources/public/js/=; the web build only
+  copies them. Rebuilding them (Emscripten, =behave-lib/=) remains a
+  developer step, as described in the repo's =CLAUDE.md=.
+- Toolchain: release jars are built with Java 17 (=jar-only.yml=,
+  =flake.nix=); the images build with Temurin 17 and run on Temurin 21 JRE
+  (what the desktop README tells users to install).
+
+* Build and run (local)
+Run everything from this directory. Requires Docker with Compose v2.
+
+#+begin_src sh
+cp .env.example .env            # then replace every "change-me" (openssl rand -hex 24)
+scripts/dev-cert.sh             # self-signed cert in nginx/certs/ (gitignored)
+docker compose up -d --build    # first build takes several minutes (deps, CLJS :advanced, AOT)
+docker compose ps               # all services "(healthy)"
+#+end_src
+
+Then open https://behave.localhost:8443/ (Behave7) and
+https://vms.localhost:8443/ (CMS). Browsers resolve =*.localhost= to the
+machine itself; accept the self-signed certificate.
+
+*The CMS will not start on an empty Datomic database*: at start-up it runs
+every pending migration from =projects/behave_cms/resources/migrations=, and
+some of them assume a populated VMS (for example
+=2026_07_29_add_missing_units.clj= calls =max= on an empty enum list). So
+either restore real data first (see [[*Migrating data from the VMs][Migrating data]]) or, for a smoke test
+only, seed a synthetic database:
+
+#+begin_src sh
+docker compose up -d --wait datomic-transactor
+docker compose run --rm --no-deps -T -v ./scripts:/scripts:ro --entrypoint java \
+  behave-cms -cp /app/resources:/app/app.jar clojure.main /scripts/synthetic_cms_seed.clj seed
+docker compose up -d --wait
+#+end_src
+
+The seed creates the =behave= database with the current schema and marks
+every migration as applied. It holds no VMS content: a Behave instance synced
+from it gets an empty layout.
+
+Optional Datomic console, behind basic auth at =CONSOLE_HOSTNAME=:
+#+begin_src sh
+scripts/console-password.sh admin
+docker compose --profile console up -d datomic-console
+#+end_src
+
+** How the images are built
+=app.Dockerfile= (context: repository root) follows the release workflow:
+1. =deps-files= / =deps=: only the =deps.edn= files are copied and every
+   Maven and git dependency is fetched with =clojure -P=. This layer is
+   rebuilt only when a =deps.edn= changes, and nothing is fetched at runtime
+   (the VMs fetch into =~/.m2= on every start).
+2. =build-behave=: =clojure -M:compile-cljs= (=bb build-js=) then
+   =clojure -X:build-uberjar= (=bb uber=), with =config.standalone.edn=
+   copied to =config.edn= exactly as =jar-only.yml= does (AOT needs it).
+3. =build-behave-cms=: =clojure -M:compile-cljs= then
+   =triangulum.packaging/build-uberjar= (the CMS =bb uber=).
+4. =behave= / =behave-cms=: Temurin 21 JRE + the uberjar + entrypoint.
+The uberjar build names the jar from =git=; the build context has no =.git=,
+so the build records the source in a throwaway repository. Pass
+=GIT_SHA=$(git rev-parse --short HEAD)= to label it.
+
+Base images are pinned by tag and digest, Clojure CLI by version (1.12.8.1686),
+Datomic by version and SHA-256. Images are built for the host's
+architecture; for the amd64 VMs build with
+=docker buildx build --platform linux/amd64= (not tried).
+
+** Classpath layout (why the entrypoint looks the way it does)
+Both apps read =config.edn= from the classpath and both *write into the
+classpath directory that holds =public/=* (VMS sync output, CMS uploads).
+The CMS also =load-file=s its migrations from a real directory. Inside an
+uberjar none of that works, so the entrypoint starts:
+#+begin_example
+java -cp /tmp/app-config:/var/lib/app/resources:/app/resources:/app/app.jar clojure.main -m <main-ns>
+#+end_example
+- =/tmp/app-config/config.edn= is rendered from the template and the
+  environment (or =/etc/app/config.edn= if you mount one, which then wins);
+- =/var/lib/app/resources/public= is on the data volume, so synced
+  =layout.msgpack=, image zips and CMS uploads persist and shadow the
+  copies inside the jar;
+- =/app/resources/migrations= (CMS only) is the migrations directory.
+
+* Configuration and secrets
+All settings are in =.env= (see =.env.example=); compose fails fast if a
+required secret is missing. No credentials are in any image or in git:
+=.env=, =nginx/certs/= and =nginx/auth/*= are gitignored, and
+=app.Dockerfile.dockerignore= keeps =.git=, =config.edn= files, =.env*=,
+dumps (=*.sql=, =*.dump=) and worksheets out of the build context.
+
+| Variable                     | Used by                       | Notes                                                        |
+|------------------------------+-------------------------------+--------------------------------------------------------------|
+| =POSTGRES_PASSWORD=          | postgres                      | superuser; only for admin and restores                       |
+| =DATOMIC_SQL_PASSWORD=       | postgres init, transactor, CMS | role =datomic= (was the hard-coded =datomic= / =datomic=)   |
+| =CMS_SECRET_TOKEN=           | CMS =:secret-token=, behave =:vms :secret-token= | must match between the two                |
+| =SMTP_*=                     | CMS =:mail=                   | replaces postfix on localhost:25 (see below)                 |
+| =*_HOSTNAMES=, =CONSOLE_HOSTNAME=, =PUBLISH_*= | nginx       | see [[*Hostnames][Hostnames]]; production ports 443/80        |
+| =DATOMIC_HEAP=, =*_MEMORY=   | sizing                        | JVMs use =-XX:MaxRAMPercentage=75= of the container limit    |
+Each app variable may instead be given as =NAME_FILE= pointing at a Docker
+secret file. To use a hand-written config, mount it at =/etc/app/config.edn=.
+
+* Operations
+- Logs: =docker compose logs -f behave-cms= (all apps log to stdout).
+- Backup Datomic: =scripts/backup-datomic.sh /backups/datomic-$(date +%F).dump=.
+- Backup Behave worksheets:
+  =docker compose exec -T behave cat /var/lib/app/db.sqlite > behave-db.sqlite=
+  (stop =behave= first for a consistent copy).
+- Upgrade: =git pull && docker compose up -d --build=. The CMS applies
+  pending migrations when it starts, so take a Datomic backup first.
+
+* Migrating data from the VMs
+None of this has been run against real data. Do it on a copy first.
+
+** Datomic (CMS / VMS content) — PostgreSQL 12 → 18
+Datomic keeps everything in one table, =datomic.datomic_kvs=, so moving to a
+new Postgres major version is a logical dump and restore:
+1. On the old VM, stop the CMS and the transactor, then take a dump with the
+   existing task (=bb dump= → =datomic-backup-YYYY-MM-DD.dump=, or
+   =pg_dump -U datomic datomic -Fc=). A PostgreSQL 18 =pg_restore= reads
+   dumps from 12.
+2. Copy the dump to the new host (not into the repository).
+3. Here: =scripts/restore-datomic.sh /path/to/datomic-backup-YYYY-MM-DD.dump=.
+   It stops the CMS, console and transactor, drops =datomic_kvs=, restores as
+   role =datomic= (=--no-owner --role=datomic=), then starts the transactor
+   and the CMS. Plain-SQL dumps (=bb dump-sql=, =*.sql=) are run with =psql=
+   as role =datomic=. The dump is streamed from the host into the container;
+   it never enters an image or the build context.
+4. Check: the CMS starts healthy (it will run any migrations newer than the
+   dump) and the console shows the =behave= database.
+Datomic's own =bin/datomic backup-db= / =restore-db= is a
+storage-independent alternative.
+
+** Datomic from a whole-server dump (=pg_dumpall=)
+=prod-2026-10-13.sql= is a dump of the whole PostgreSQL 12 server (it was
+not opened for this work). =restore-datomic.sh= recognises such a file by its
+=PostgreSQL database cluster dump= header and restores only one database:
+#+begin_src sh
+scripts/restore-datomic.sh /path/to/prod-YYYY-MM-DD.sql             # auto-detect
+scripts/restore-datomic.sh --db datomic /path/to/prod-YYYY-MM-DD.sql # explicit
+#+end_src
+- It picks the database whose section creates =datomic_kvs= (and stops if
+  there is none, or more than one, unless =--db= is given).
+- It takes that section after its =\connect= line, so roles
+  (=CREATE ROLE postgres=, other users), =CREATE/ALTER DATABASE=, the other
+  databases, =OWNER TO=, =GRANT=/=REVOKE= and =\restrict= lines are skipped.
+  =COPY= data is passed through untouched.
+- The rest runs in this stack's =datomic= database as role =datomic=, so
+  the restored table belongs to that role and this Postgres keeps its own
+  superuser and password.
+Anything else in the old server (other databases, roles and their
+passwords) is not migrated; nothing in the repo uses it.
+
+** Behave worksheets (SQLite)
+Copy the file named by =:database :config :store :path= in the VM's
+=projects/behave/resources/config.edn=:
+#+begin_src sh
+docker compose stop behave
+docker compose run --rm --no-deps -T --entrypoint sh behave -c 'cat > /var/lib/app/db.sqlite' < db.sqlite
+docker compose start behave
+#+end_src
+
+** Files under =resources/public= on the VMs
+- CMS uploads: =projects/behave_cms/resources/public/files/= →
+  =tar -C files -cf - . | docker compose exec -T behave-cms tar -C /var/lib/app/resources/public/files -xf -=
+  (create the directory first with =mkdir -p=).
+- Behave: re-sync from the CMS after the CMS data is restored, instead of
+  copying =layout.msgpack= and =files/=.
+
+** Other inputs
+- TLS: put the production certificate chain and key at =nginx/certs/tls.crt=
+  and =nginx/certs/tls.key=; it must cover =behave.sig-gis.com=,
+  =behave-classroom.sig-gis.com= and =firelab.sig-gis.com=. Where today's
+  certificates come from is unknown. For tests, =scripts/dev-cert.sh --force=
+  makes a self-signed one for all the names in the table above.
+- Mail: the VMs relay through postfix on =localhost:25=. Set =SMTP_*= to the
+  relay the CMS should use (organisation SMTP or a postfix container).
+- =snmpd= monitoring is out of scope; the Docker host needs its own.
+
+* Verification (2026-12-17, Docker Desktop 28.3.2 on an arm64 Mac)
+Run with a throwaway env file (random secrets) via
+=COMPOSE_ENV_FILES=/path/to/test.env=.
+| Check                                                                | Result                                                                    |
+|----------------------------------------------------------------------+---------------------------------------------------------------------------|
+| =docker compose up -d --build --wait=                               | exit 0; all five services =(healthy)=                                     |
+| =curl -sk https://behave.localhost:8443/=                            | 200, =<title>Behave7 (v7.1.5)</title>=, =/cljs/app-<hash>.js= 200 (2.8 MB) |
+| =/js/behave-min.wasm=, =/layout.msgpack=                             | 200 =application/wasm= 425 kB; 200, 1.44 MB                               |
+| Headless Chrome, =https://behave.localhost:8443/=                    | renders "Welcome to Behave7", modules, disclaimer                         |
+| =curl -sk https://vms.localhost:8443/login=                          | 200, =<title>Behave CMS</title>=                                          |
+| =curl http://behave.localhost:8080/=                                 | 301 to https                                                              |
+| CMS ↔ Datomic                                                        | CMS starts, synthetic seed reads/writes (20 migration markers)            |
+| behave → CMS VMS sync inside the stack                               | =/api/vms-sync= wrote =layout.msgpack= to the =behave-data= volume         |
+| =docker compose down= + =up -d --wait=                               | markers still 20, =datomic_kvs= 60 rows, worksheet DB checksum unchanged   |
+| =down -v=, fresh postgres, =restore-datomic.sh synthetic.dump=       | 60 rows restored, owner =datomic=, CMS healthy, markers 20                |
+| =restore-datomic.sh synthetic.sql=                                   | same                                                                      |
+| Console via nginx                                                    | 401 without login, 200 with                                               |
+| Second run (after the hostname/restore changes), certificate verified with =--cacert= and =curl --resolve NAME:8443:127.0.0.1= (no DNS or hosts changes) | |
+| =behave.sig-gis.com=, =behave-classroom.sig-gis.com=, =behave.localhost= =/= | 200, =<title>Behave7 (v7.1.5)</title>=                                |
+| =firelab.sig-gis.com=, =vms.localhost= =/login=                      | 200, =<title>Behave CMS</title>=                                          |
+| =CMS_HOSTNAMES=firelab-dev.sig-gis.com=                              | =firelab-dev= → CMS 200; =firelab.sig-gis.com= then falls to Behave       |
+| =http://behave.sig-gis.com:8080/=                                    | 301 to =https://behave.sig-gis.com/=                                      |
+| Synthetic =pg_dumpall= from a real PostgreSQL 12 container (roles =datomic=, =sig_app=, =readonly=; databases =datomic= with 60 =datomic_kvs= rows, =legacy_app=, =scratch=) into wiped volumes | detected =datomic=; 60 rows; owner =datomic=; roles afterwards only =datomic=, =postgres=; no =legacy_app=/=scratch=; transactor and CMS healthy, 0 CMS errors, 20 markers |
+| =/api/vms-sync= via =behave.sig-gis.com=                             | CMS logs =/sync= and =/clj/sync-images=; nginx logs only =/api/vms-sync= |
+| =/sync?auth-token=SYNTHETIC-TOKEN-123&format=msgpack=                | nginx: =GET /sync?auth-token=REDACTED&format=msgpack HTTP/2.0" 403=; token occurs 0 times in nginx logs |
+| =down= + =up -d --wait=                                              | 60 rows, 20 markers, worksheet DB checksum unchanged                      |
+| Users / hardening                                                    | apps run as =sig-app=, transactor as =datomic=; read-only rootfs; caps dropped |
+
+* Before production
+- Load and check real data (Datomic dump, worksheet DB, CMS uploads) on a
+  staging host; agree the Datomic database name.
+- Real TLS certificates for the three public names (and HSTS once they are real); DNS for them pointing at the new host.
+- An SMTP relay for the CMS; send a test invitation.
+- amd64 images for the VMs (or wherever this runs), pushed to a registry, so
+  production does not build from source.
+- Scheduled backups of =pgdata= (=backup-datomic.sh=) and =behave-data=, and a
+  restore drill.
+- Resource sizing on the target host (the VMs gave the JVMs 90% of RAM).
+- Monitoring to replace =snmpd=; log shipping.
+- Fix or accept the application issues below.
+
+* Application issues found while containerising (not changed here)
+- *The CMS puts its =:secret-token= in every HTML page, including the
+  public =/login= page* (=behave-cms.views/cljs-init=). Anyone can read it
+  and call the token-protected =/sync= and =/clj/*= endpoints. Verified here:
+  the token appears once in an unauthenticated =/login= response, and
+  =/sync?auth-token=<it>= returns 200. Rotate the production token once fixed.
+- *Behave's =/api/vms-sync= has no authentication* and the public UI shows a
+  "Vms Sync" button. Any visitor can make the server re-download and replace
+  the live =layout.msgpack= (verified: it replaced the 1.44 MB layout with the
+  synthetic CMS's 54 kB one).
+- *The CMS token travels in URLs.* =behave.download-vms= calls
+  =/sync?auth-token=…= and =/clj/sync-images?auth-token=…=, and the release
+  workflow (=jar-only.yml=) does the same against the public VMS URL. Query
+  strings end up in proxy and server logs, browser history and any
+  intermediary. Mitigation here (proxy only): nginx's access log uses a
+  =redacted= format that replaces the =auth-token= value with =REDACTED=, and
+  Behave's own sync uses the internal URL so it never passes nginx. Not
+  covered: nginx's /error log/ (it can quote the request line), and the CMS
+  request logger prints query params other than =auth-token= verbatim (an
+  =AUTH-TOKEN= spelling was logged). The real fix is a header
+  (e.g. =Authorization=) in the app.
+- *Rotate the CMS =:secret-token=.* It has been readable from the public
+  login page and has passed through query strings and logs; treat it as
+  compromised. Rotate it after the two fixes above, and set the new value
+  in =CMS_SECRET_TOKEN= (both apps read it) and in the GitHub secret
+  =VMS_AUTH_TOKEN=.
+- Behave logs its whole config at start-up, including =:vms :secret-token=.
+- Behave answers unknown paths (e.g. =/login=) with a 500
+  (=NullPointerException: Response map is nil=) instead of a 404.
+- Both apps write into their own classpath resource directory and the CMS
+  =load-file=s migrations from disk, so neither runs from its uberjar
+  without the classpath arrangement above.
+- Migrations cannot bootstrap an empty database, so there is no way to
+  create a fresh CMS without a production backup.
+- The web app keeps every visitor's worksheets in one server-side SQLite
+  database (the desktop design reused for a multi-user site).
+- Hard-coded credentials: =datomic= / =datomic= in
+  =datomic-sql.properties=, =01_setup.sql= and =->datomic-uri= defaults; the
+  CMS keystore password =foobar=.
+- The VMs fetch dependencies into =~/.m2= at every start and run from a
+  source checkout; production dumps sit in a developer checkout.
+
+* Terraform
+Not included. The stack has one host and no infrastructure to provision
+locally, and a Terraform =docker= provider module would only restate
+=docker-compose.yml=. The useful Terraform here is provisioning the
+replacement VM in vSphere (VM, network, disk, cloud-init that installs
+Docker and runs this compose project), which needs vCenter details we do not
+have and could not be validated. Terraform is not installed on this Mac
+either (=nix run nixpkgs#opentofu= would work when it is needed).

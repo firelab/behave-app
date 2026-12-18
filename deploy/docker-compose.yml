@@ -1,0 +1,145 @@
+# Behave web stack. Run from this directory (deploy/):
+#   cp .env.example .env   # then set real values
+#   scripts/dev-cert.sh    # local self-signed cert (production: supply your own)
+#   docker compose up -d --build
+# See README.org.
+name: behave-docker
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  # exec: sqlite-jdbc extracts and dlopens its native library from /tmp.
+  tmpfs: ["/tmp:exec,mode=1777"]
+
+services:
+  postgres:
+    image: postgres:18.7-trixie@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      DATOMIC_SQL_PASSWORD: ${DATOMIC_SQL_PASSWORD:?set DATOMIC_SQL_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d datomic"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  datomic-transactor:
+    <<: *hardening
+    build: ./datomic
+    image: behave-docker-datomic:1.0.7075
+    environment:
+      DATOMIC_SQL_PASSWORD: ${DATOMIC_SQL_PASSWORD}
+      DATOMIC_ALT_HOST: datomic-transactor
+      DATOMIC_XMX: -Xmx${DATOMIC_HEAP:-1g}
+      DATOMIC_XMS: -Xms${DATOMIC_HEAP:-1g}
+    tmpfs: ["/tmp:exec,mode=1777", "/var/lib/datomic:uid=10001,gid=10001,mode=0700"]
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      # /health answers 200 while the transactor is still a standby (e.g. after
+      # a restore it waits ~10s for the old heartbeat to lapse), so also
+      # require the "Server is now live" line that marks it active.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:9999/health && grep -q AMQ221007 /var/lib/datomic/log/*.log"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 10
+
+  # Optional: docker compose --profile console up -d
+  datomic-console:
+    <<: *hardening
+    profiles: [console]
+    image: behave-docker-datomic:1.0.7075
+    command: [console]
+    environment:
+      DATOMIC_SQL_PASSWORD: ${DATOMIC_SQL_PASSWORD}
+    networks: [backend, frontend]
+    depends_on:
+      datomic-transactor: {condition: service_healthy}
+
+  behave-cms:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: deploy/app.Dockerfile
+      target: behave-cms
+      args: {GIT_SHA: "${GIT_SHA:-unknown}"}
+    image: behave-docker-behave-cms:${IMAGE_TAG:-dev}
+    environment:
+      DATOMIC_DB_NAME: ${DATOMIC_DB_NAME:-behave}
+      DATOMIC_SQL_HOST: postgres
+      DATOMIC_SQL_PASSWORD: ${DATOMIC_SQL_PASSWORD}
+      CMS_SECRET_TOKEN: ${CMS_SECRET_TOKEN:?set CMS_SECRET_TOKEN in .env}
+      CMS_SITE_URL: ${CMS_SITE_URL:-https://firelab.sig-gis.com}
+      SMTP_HOST: ${SMTP_HOST:-localhost}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_TLS: ${SMTP_TLS:-true}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+    mem_limit: ${CMS_MEMORY:-1536m}
+    volumes: [cms-data:/var/lib/app]
+    networks: [backend, frontend]
+    depends_on:
+      datomic-transactor: {condition: service_healthy}
+
+  behave:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: deploy/app.Dockerfile
+      target: behave
+      args: {GIT_SHA: "${GIT_SHA:-unknown}"}
+    image: behave-docker-behave:${IMAGE_TAG:-dev}
+    environment:
+      SITE_TITLE: ${SITE_TITLE:-Behave7}
+      # Internal network, plain HTTP: the sync (and its ?auth-token=) never
+      # goes through nginx or out to the public firelab.sig-gis.com.
+      VMS_URL: http://behave-cms:8080
+      VMS_SECRET_TOKEN: ${CMS_SECRET_TOKEN}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+    mem_limit: ${BEHAVE_MEMORY:-1g}
+    volumes: [behave-data:/var/lib/app]
+    networks: [frontend]
+
+  nginx:
+    image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    restart: unless-stopped
+    environment:
+      BEHAVE_HOSTNAMES: ${BEHAVE_HOSTNAMES:-behave.sig-gis.com behave-classroom.sig-gis.com behave.localhost}
+      CMS_HOSTNAMES: ${CMS_HOSTNAMES:-firelab.sig-gis.com vms.localhost}
+      CONSOLE_HOSTNAME: ${CONSOLE_HOSTNAME:-datomic.localhost}
+    ports:
+      - "${PUBLISH_HTTP:-8080}:80"
+      - "${PUBLISH_HTTPS:-8443}:443"
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+      - ./nginx/auth:/etc/nginx/auth:ro
+    networks: [frontend]
+    depends_on:
+      behave: {condition: service_healthy}
+      behave-cms: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  frontend: {}
+  backend:
+    internal: true   # postgres and the transactor get no route out
+
+volumes:
+  pgdata: {}
+  behave-data: {}
+  cms-data: {}

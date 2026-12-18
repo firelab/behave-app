@@ -1,0 +1,14 @@
+;; Behave7 web app (behave.server) config, rendered by deploy/app/entrypoint.sh.
+;; Placeholders are filled from the container environment (NAME or NAME_FILE).
+{:database {:config {:store {:backend :file
+                             :path    "/var/lib/app/db.sqlite"}}}
+ :site     {:title       "${SITE_TITLE}"
+            :org-name    "FireLab"
+            :app-name    "Behave7"
+            :description "Wildfire Analysis toolkit."}
+ :server   {:http-port ${HTTP_PORT}
+            :mode      "prod"}
+ :logging  {:log-dir ""}
+ :client   {:jar-local? false}
+ :vms      {:url          "${VMS_URL}"
+            :secret-token "${VMS_SECRET_TOKEN}"}}
