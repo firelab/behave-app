@@ -25,6 +25,10 @@
              com.fasterxml.jackson.dataformat/jackson-dataformat-smile {:mvn/version "2.18.11"}
              org.postgresql/postgresql                                {:mvn/version "42.7.11"}
              clj-commons/clj-yaml                                     {:mvn/version "1.0.29"}
+             com.sun.mail/jakarta.mail                                {:mvn/version "1.6.8"}
+             org.apache.commons/commons-compress                      {:mvn/version "1.28.0"}
+             org.apache.commons/commons-lang3                         {:mvn/version "3.18.0"}
+             org.codehaus.plexus/plexus-utils                         {:mvn/version "3.6.1"}
              org.jsoup/jsoup                                          {:mvn/version "1.23.2"}
 
              ;; Common
