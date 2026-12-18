@@ -33,6 +33,7 @@
              clj-commons/clj-yaml                                     {:mvn/version "1.0.29"}
              com.google.guava/guava                                   {:mvn/version "33.7.2-jre"}
              com.sun.mail/jakarta.mail                                {:mvn/version "1.6.8"}
+             com.taoensso/nippy                                       {:mvn/version "2.14.2"}
              org.apache.commons/commons-compress                      {:mvn/version "1.28.0"}
              org.apache.commons/commons-lang3                         {:mvn/version "3.18.0"}
              org.codehaus.plexus/plexus-utils                         {:mvn/version "3.6.1"}
