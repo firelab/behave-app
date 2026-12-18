@@ -5,7 +5,7 @@
 
  :deps      {;; Clojure
              clj-http/clj-http             {:mvn/version "3.10.1"}
-             org.clojure/clojure           {:mvn/version "1.11.4"}
+             org.clojure/clojure           {:mvn/version "1.12.8"}
              org.clj-commons/digest        {:mvn/version "1.4.100"}
              ring/ring                     {:mvn/version "1.15.6"}
              ring/ring-defaults            {:mvn/version "0.3.3"}

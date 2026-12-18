@@ -71,7 +71,7 @@ this reaches the default branch.
 |-------+-----+-----+-------+------------------+--------|
 | Jetty (via ring-jetty-adapter) | 9.4.51 | 12.1.14 (ring 1.15.6) | both JVMs | request smuggling CVE-2026-2332 (H), GzipHandler CVE-2024-13009 (H), 5 M/L | 51b97f01 |
 | commons-fileupload (via ring-core) | 1.5 | fileupload2-core 2.0.0-M5 | both | CVE-2025-48976 (H) | 51b97f01 |
-| clojure | 1.11.1 | 1.11.4 | both | CVE-2024-22871 (H) | 0441f623 |
+| clojure | 1.11.1 | 1.12.8 (1.11.4 first, for the CVE; then latest stable) | both | CVE-2024-22871 (H) | 0441f623, see log |
 | logback (triangulum > s3-wagon-private) | 1.0.12 | 1.2.13 | both | CVE-2017-5929 (C), CVE-2023-6378 (H), CVE-2021-42550 (M) | ba100033 |
 | jackson core/databind/cbor/smile | 2.12.4 / 2.14.2 | 2.18.11 | both | 11 H, 7 M | 6439d4e5 |
 | pgjdbc (triangulum; CMS Datomic storage) | 42.6.0 | 42.7.12 | both | CVE-2024-1597 (C), CVE-2026-42198 (H), CVE-2026-54291 (H) | 0b569596, b8825ad8 |
