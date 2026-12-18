@@ -54,7 +54,7 @@
              cljsjs/vega-embed             {:mvn/version "6.22.2-0"}
              cljsjs/vega-lite              {:mvn/version "5.14.1-0"}
              austinbirch/reactive-entity   {:mvn/version "0.2.0"}
-             com.google.guava/guava        {:mvn/version "31.0.1-jre"}
+             com.google.guava/guava        {:mvn/version "33.7.2-jre"}
              day8.re-frame/async-flow-fx   {:mvn/version "0.3.0"}
 
              ;; Components
