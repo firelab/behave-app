@@ -60,7 +60,7 @@
                  org.mindrot/jbcrypt                     {:mvn/version "0.4"}
                  org.postgresql/postgresql               {:mvn/version "42.5.1"}
                  org.xerial/sqlite-jdbc                  {:mvn/version "3.43.0.0"}
-                 ring/ring                               {:mvn/version "1.10.0"}
+                 ring/ring                               {:mvn/version "1.15.6"}
                  ring/ring-defaults                      {:mvn/version "0.3.3"}
                  ring/ring-headers                       {:mvn/version "0.3.0"}
                  ring/ring-json                          {:mvn/version "0.5.0"}
