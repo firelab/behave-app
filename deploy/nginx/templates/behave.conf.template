@@ -51,6 +51,9 @@ server {
     http2 on;
     server_name ${BEHAVE_HOSTNAMES};
     access_log /var/log/nginx/access.log redacted;
+    # The CMS "Publish" button triggers this over the internal network only;
+    # it's never reachable from the internet. 404, so its existence isn't advertised.
+    location ^~ /api/vms-sync { return 404; }
     location / { proxy_pass http://behave:8080; }
 }
 
