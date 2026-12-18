@@ -8,7 +8,7 @@
              com.draines/postal             {:mvn/version "2.0.3"}
              io.replikativ/datahike         {:mvn/version "0.5.1506" :exclusions [org.clojure/clojurescript]}
              me.raynes/fs                   {:mvn/version "1.4.6"}
-             org.clojure/clojure            {:mvn/version "1.11.1"}
+             org.clojure/clojure            {:mvn/version "1.11.4"}
              org.mindrot/jbcrypt            {:mvn/version "0.4"}
              ring/ring                      {:mvn/version "1.15.6"}
              ring/ring-defaults             {:mvn/version "0.3.3"}

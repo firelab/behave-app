@@ -1,6 +1,6 @@
 {:paths ["src/clj" "src/cljs"]
 
- :deps {org.clojure/clojure {:mvn/version "1.10.3"}
+ :deps {org.clojure/clojure {:mvn/version "1.11.4"}
         hickory/hickory     {:mvn/version "0.7.1"}}
 
  :aliases {:rebel {:extra-deps {com.bhauman/rebel-readline {:mvn/version "0.1.4"}}
