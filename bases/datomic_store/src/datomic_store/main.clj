@@ -1,13 +1,13 @@
 (ns datomic-store.main
   (:require [clojure.set           :refer [map-invert]]
             [clojure.string        :as str]
-            [datomic.api           :as d]
             [datom-utils.interface :refer [ref-attrs
                                            datoms->map
                                            safe-attr?
                                            split-datoms
                                            safe-deref
-                                           unsafe-attrs]]))
+                                           unsafe-attrs]]
+            [datomic.api           :as d]))
 
 ;;; Connection
 
@@ -30,6 +30,17 @@
     (instance? datomic.peer.Connection conn)
     (d/db conn)))
 
+(defn- sql-credential
+  "`value`, else the environment variable `env-var`. Throws when neither is set:
+  there is no default, so a server never runs on a password from git."
+  [value env-var config-key]
+  (let [v (or value (System/getenv env-var))]
+    (when (or (nil? v) (= "" v))
+      (throw (ex-info (format "Datomic SQL %s missing: set :database %s in config.edn or %s."
+                              (name config-key) config-key env-var)
+                      {:missing config-key})))
+    v))
+
 (defn ->datomic-uri
   "Returns a Datomic Connection URI from a set of configuration parameters, which inclues:
   - `project`  [Required] - Project name within Datomic.
@@ -37,24 +48,22 @@
   - `host`     [Optional, Default: 'localhost'] - Host of JDBC connection.
   - `port`     [Optional, Default: 5432] - Port of JDBC connection.
   - `dbname`   [Optional, Default: 'datomic'] - Database name to connect to.
-  - `user`     [Optional, Default: 'datomic'] - Username to the JDBC connection.
-  - `password` [Optional, Default: 'datomic'] - Password to the JDBC connection."
+  - `user`     [Required, or env DATOMIC_SQL_USER] - Username to the JDBC connection.
+  - `password` [Required, or env DATOMIC_SQL_PASSWORD] - Password to the JDBC connection.
+    Use URL-safe characters (e.g. hex): it goes into the URI as is."
   [{:keys [project dbtype host port dbname user password]
-                      :or   {dbtype   "postgresql"
-                             host     "localhost"
-                             port     5432
-                             dbname   "datomic"
-                             user     "datomic"
-                             password "datomic"}}]
-
+    :or   {dbtype "postgresql"
+           host   "localhost"
+           port   5432
+           dbname "datomic"}}]
   (format "datomic:sql://%s?jdbc:%s://%s:%d/%s?user=%s&password=%s"
           project
           dbtype
           host
           port
           dbname
-          user
-          password))
+          (sql-credential user "DATOMIC_SQL_USER" :user)
+          (sql-credential password "DATOMIC_SQL_PASSWORD" :password)))
 
 ;;; Datomic Mapping
 
@@ -65,7 +74,7 @@
   "Given a set of datoms, create mappings from a DataScript friendly entity
   ID to a Datomic entity ID. These are stored in the above atoms."
   [datoms]
-  (let [tx-eids (sort (set (map first datoms)))
+  (let [tx-eids  (sort (set (map first datoms)))
         eids-map (into (sorted-map)
                        (zipmap (range 0 (count tx-eids)) tx-eids))]
     (reset! ds->datomic-eids eids-map)
@@ -134,9 +143,16 @@
 (defonce ^:private tx-queue (atom '()))
 (defonce ^:private tx-index (atom (sorted-map)))
 
-(defn- record-tx! [{:keys [tx-data]}]
-  (->> tx-data
-       (split-datoms)
+(defn- safe-datoms
+  "`datoms` from `db` as `[e a v tx op]` vectors whose attribute is an ident,
+  without unsafe attributes (passwords, codes, tokens and the like)."
+  [db datoms]
+  (->> (split-datoms datoms)
+       (map #(update % 1 (partial d/ident db)))
+       (filter #(safe-attr? @stored-unsafe-attrs %))))
+
+(defn- record-tx! [{:keys [db-after tx-data]}]
+  (->> (safe-datoms db-after tx-data)
        (group-by #(nth % 3))
        (swap! tx-index merge)))
 
@@ -149,12 +165,9 @@
 
 (defn- build-tx-index! [conn]
   (let [db (unwrap-db conn)]
-    (as-> db %
-      (d/datoms % :eavt)
-      (split-datoms %)
-      (filter #(safe-attr? @stored-unsafe-attrs %) %)
-      (group-by (fn [d] (nth d 3)) %)
-      (swap! tx-index merge %))))
+    (->> (safe-datoms db (d/datoms db :eavt))
+         (group-by #(nth % 3))
+         (swap! tx-index merge))))
 
 (defn transact
   "Transacts to `conn` `tx-data`. `tx-data` must be a collection."
@@ -250,7 +263,7 @@
   (let [datoms (if ds-mapping?
                  (mapv (partial map-ds->datomic-eid (ref-attrs schema)) datoms)
                  datoms)
-        tx-map (group-by #(nth % 3) datoms)]
+        tx-map (group-by #(nth % 3) (filter #(safe-attr? @stored-unsafe-attrs %) datoms))]
     (swap! tx-index merge tx-map)
     (transact (unwrap-conn conn)
               (mapv ->tx datoms))
@@ -270,9 +283,9 @@
 
   NOTE: All datoms have a tx-id of the DB's `max-tx` value."
   [conn & [ds-mappings? schema]]
-  (let [db        (unwrap-db conn)
-        db-max-tx (max-tx (unwrap-conn conn))
-        attrs-map (get-attrs-map conn)
+  (let [db                                                 (unwrap-db conn)
+        db-max-tx                                          (max-tx (unwrap-conn conn))
+        attrs-map                                          (get-attrs-map conn)
         datoms
         (->> (d/datoms db :eavt)
              (split-datoms)
@@ -288,14 +301,13 @@
 (defn latest-datoms
   "Retrieves the latest transactions since `tx-id`"
   [_ tx-id & [ds-mapping? schema]]
-  (->> @tx-index
-       (keys)
-       (filter (partial < tx-id))
-       (mapcat (partial get @tx-index))
-       #(if ds-mapping?
-          (mapv (partial map-datomic->ds-eid (ref-attrs schema)) %)
-          identity)
-       (into [])))
+  (let [index  @tx-index
+        datoms (->> (keys index)
+                    (filter (partial < tx-id))
+                    (mapcat (partial get index)))]
+    (if ds-mapping?
+      (mapv (partial map-datomic->ds-eid (ref-attrs schema)) datoms)
+      (vec datoms))))
 
 ;;; Migrate
 

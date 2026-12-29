@@ -60,6 +60,9 @@
                 (let [transactor (io/file -datomic "transactor")
                       options    "-Ddatomic.printConnectionInfo=true"
                       config     (str (fs/cwd) "/bases/datomic_store/config/datomic-sql.properties")]
+                  (when-not (fs/exists? config)
+                    (throw (ex-info (str config " is missing: copy datomic-sql.example.properties"
+                                         " next to it and set sql-password.") {})))
                   (shell
                    (format "%s %s %s" transactor options config)))}
 
@@ -67,5 +70,9 @@
                 :task
                 (let [console (io/file -datomic "console")
                       port    (or (:port (cli/parse-opts *command-line-args* {:coerce {:port :int}})) 8000)
-                      url     "datomic:sql://?jdbc:postgresql://localhost:5432/datomic?user=datomic&password=datomic"]
+                      user    (or (System/getenv "DATOMIC_SQL_USER") "datomic")
+                      password (or (System/getenv "DATOMIC_SQL_PASSWORD")
+                                   (throw (ex-info "Set DATOMIC_SQL_PASSWORD (and DATOMIC_SQL_USER if not datomic)." {})))
+                      url     (format "datomic:sql://?jdbc:postgresql://localhost:5432/datomic?user=%s&password=%s"
+                                      user password)]
                   (shell (format "%s -p %d db %s" console port url)))}}}

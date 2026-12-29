@@ -1,0 +1,44 @@
+# Build context is the repo root. Keep VCS data, local state, secrets and any
+# data dumps out of it (and therefore out of every image layer).
+.git
+**/.git
+**/.cpcache
+**/target
+**/node_modules
+**/.nrepl-port
+**/.repl
+**/.lsp
+**/.clj-kondo/.cache
+**/logs
+pgdata
+worksheets
+**/config.edn
+**/*-config.edn
+**/.env
+**/.env.*
+**/.key
+**/.keys
+**/*.sql
+**/*.dump
+**/*.bp7
+**/*.zip
+**/*.jar
+!projects/behave/resources/public/**
+**/resources/public/cljs
+deploy/nginx/certs
+deploy/secrets
+deploy/keys
+# Key material and credentials, wherever someone leaves them: the images are
+# public on GHCR.
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/id_rsa*
+**/id_ecdsa*
+**/id_ed25519*
+**/*vault.yml
+**/*vault-pass*
+**/.netrc
+**/.git-credentials

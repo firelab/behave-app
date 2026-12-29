@@ -5,7 +5,6 @@
             [clojure.java.io   :as io]
             [clojure.string    :as str]
             [cognitect.transit :as transit]
-            [config.interface  :refer [get-config]]
             [hiccup.page       :refer [html5 include-css include-js]]
             [msgpack.core      :as msg]
             [msgpack.extensions]))
@@ -27,7 +26,7 @@
    [:title "Behave CMS"]
    [:meta {:name    "description"
            :content ""}]
-   [:meta {:name "robots" :content "index, follow"}]
+   [:meta {:name "robots" :content "noindex, nofollow"}]
    [:meta {:charset "utf-8"}]
    [:meta {:name    "viewport"
            :content "width=device-width, initial-scale=1, shrink-to-fit=no"}]
@@ -42,21 +41,26 @@
   [:script {:type "text/javascript"}
    (str "window.onload = function () {"
         "behave_cms.client.init("
-        (json/write-str
-         (merge params
-                {:client-config
-                 {:secret-token (get-config :secret-token)}}))
+        (json/write-str params)
         "); };")])
 
+(defn- page-params
+  "What the page's script receives: the route and request params, plus who is
+  signed in. That comes only from the `session`, never from the address."
+  [route-params {:keys [params session]}]
+  (merge route-params
+         (dissoc params :user-uuid :super-admin? :gravatar-hash)
+         session))
+
 (defn render-page [{:keys [route-params] :as match}]
-  (fn [{:keys [params]}]
+  (fn [request]
     {:status  (if (some? match) 200 404)
      :headers {"Content-Type" "text/html"}
      :body    (html5
                (head-meta-css)
                [:body
                 [:div#app]
-                (cljs-init (merge route-params params))])}))
+                (cljs-init (page-params route-params request))])}))
 
 (defn body->transit [body & [fmt]]
   (let [out    (ByteArrayOutputStream. 4096)

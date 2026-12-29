@@ -1,0 +1,37 @@
+name: Promotion check
+
+# staging and prod may only point at commits that are on main: those are the
+# only commits CI builds and signs, and the only ones the VMs' deploy agents
+# accept (they verify that each image was signed on main for that exact
+# commit, so this check is an early, visible warning, not the enforcement).
+# A failure here means someone pushed a commit that isn't on main to the
+# branch; the VM waits and nothing is deployed. Move the branch back.
+
+on:
+  push:
+    branches: [staging, prod]
+
+permissions: {}
+
+jobs:
+  on-main:
+    name: The branch points at a commit on main
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out (full history of main)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Is it an ancestor of main?
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "$BRANCH -> ${GITHUB_SHA::12}, which is on main"
+          else
+            echo "::error::$BRANCH points at ${GITHUB_SHA::12}, which is not on main; no VM will deploy it"
+            exit 1
+          fi

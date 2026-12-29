@@ -49,16 +49,21 @@ jobs:
       - name: Build JAR
         env:
           VMS_URL: ${{ secrets.VMS_URL }}
-          VMS_AUTH_TOKEN: ${{ secrets.VMS_AUTH_TOKEN }}
+          # The release build's Ed25519 private key (PEM) and its kid, as registered in the CMS's
+          # :auth :behave-public-keys. Written to a 0600 file; download-vms reads it by path from
+          # BEHAVE_JWT_PRIVATE_KEY_PATH, so the key is never on a command line or in a log.
+          VMS_BUILD_KEY: ${{ secrets.VMS_BUILD_KEY }}
+          BEHAVE_JWT_KEY_ID: ${{ secrets.VMS_BUILD_KEY_ID }}
         run: |
           cd projects/behave
           export NIXPKGS_ALLOW_UNFREE=1
-
-          echo "VMS: ${{ env.VMS_URL }}"
+          export BEHAVE_JWT_PRIVATE_KEY_PATH="$RUNNER_TEMP/vms-build-key.pem"
+          (umask 077 && printf '%s\n' "$VMS_BUILD_KEY" > "$BEHAVE_JWT_PRIVATE_KEY_PATH")
+          unset VMS_BUILD_KEY
 
           # Use Nix development environment to build everything
           nix develop --impure --command bash -c "
-            clojure -X:download-vms :url '${{ env.VMS_URL }} :auth-token '${{ env. VMS_AUTH_TOKEN }}'
+            clojure -X:download-vms :url '\"$VMS_URL\"'
             bb build-js
             mv resources/config.standalone.edn resources/config.edn
             echo '{:version \"$version\"}' > resources/version.edn

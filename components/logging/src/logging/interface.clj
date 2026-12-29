@@ -28,3 +28,9 @@
     - :pprint        [bool] (Default: false) - Pretty print data.
     - :force-stdout  [bool] (Default: false) - Display log message to stdout as well."}
   log core/log)
+
+(def ^{:argslist '([data])
+       :doc      "Replaces the value of every private key (passwords, codes, tokens,
+            cookies, authorization headers) in `data`, at any depth, with
+            \"[REDACTED]\". Keys match as keywords or strings, ignoring case."}
+  redact core/redact)

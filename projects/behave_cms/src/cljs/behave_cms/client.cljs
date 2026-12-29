@@ -1,12 +1,14 @@
 (ns ^:figwheel-hooks behave-cms.client
   (:require [behave-cms.applications.views       :refer [list-applications-page]]
+            [behave-cms.authentication.core]
+            [behave-cms.authentication.security  :refer [security-page]]
             [behave-cms.authentication.views     :refer [invite-user-page
                                                          login-page
                                                          reset-password-page
+                                                         verify-code-page
                                                          verify-email-page]]
             [behave-cms.components.menu          :refer [menu]]
             [behave-cms.components.sidebar.views :refer [sidebar]]
-            [behave-cms.config                   :refer [update-config]]
             [behave-cms.domains.views            :refer [domains-page]]
             [behave-cms.events]
             [behave-cms.group-variables.views    :refer [group-variable-page]]
@@ -15,7 +17,8 @@
             [behave-cms.lists.views              :refer [list-lists-page]]
             [behave-cms.modules.views            :refer [list-modules-page]]
             [behave-cms.pages.dashboard          :as dashboard]
-            [behave-cms.routes                   :refer [app-routes]]
+            [behave-cms.publishing.views         :refer [publish-button publish-results]]
+            [behave-cms.routes                   :refer [admin-page? app-routes visible-pages]]
             [behave-cms.store                    :as s]
             [behave-cms.subgroups.views          :refer [list-subgroups-page]]
             [behave-cms.submodules.views         :refer [submodules-page]]
@@ -44,8 +47,12 @@
    {:page "Lists" :path "/lists"}
    {:page "Tags" :path "/tags"}
    {:page "Units" :path "/units"}
-   {:page "Languages" :path "/languages"}
-   {:page "Invite User" :path "/invite-user"}])
+   {:page "Languages" :path "/languages"}])
+
+(def account-pages
+  "Pages in the account menu under the user's Gravatar, above Log out."
+  [{:page "Invite User" :path "/invite-user"}
+   {:page "Security" :path "/security"}])
 
 (def app-pages {:applications         list-applications-page
                 :dashboard            dashboard/root-component
@@ -60,11 +67,13 @@
                 :get-tool             tools-page
                 :languages            list-languages-page
                 :lists                list-lists-page
+                :security             security-page
                 :units                units-page
                 :tags                 tags-page
                 :variables            list-variables-page})
 
 (def system-pages {:login          login-page
+                   :verify-code    verify-code-page
                    :verify-email   verify-email-page
                    :invite-user    invite-user-page
                    :reset-password reset-password-page})
@@ -90,7 +99,9 @@
           {:keys [handler route-params]} (match-route app-routes @current-route)
           system-route?                  (system-page-handlers handler)
           loaded?                        (r/track #(or system-route? @(rf/subscribe [:state :loaded?])))
-          component                      (get handler->root-component handler not-found)]
+          component                      (if (and (admin-page? @current-route) (not (:super-admin? params)))
+                                           not-found
+                                           (get handler->root-component handler not-found))]
       (if (not @loaded?)
         [:div "Loading..."]
         [:div [component (merge params route-params)]]))))
@@ -105,17 +116,22 @@
 (defn render-page! [path & [params]]
   (let [dirty-state? (rf/subscribe [:dirty-state?])]
     (rf/dispatch [:navigate path])
-    (when (not= path "/login") (s/load-store!))
+    (when-not (#{"/login" "/verify-code"} path) (s/load-store!))
     (render (cond
               (match-route app-routes path)
               [:div
-               [menu menu-pages
-                #(if @dirty-state?
-                   (when (js/confirm (str "Your work in progress will be lost. Are you sure you want to continue?"))
-                     (rf/dispatch [:navigate %])
-                     (rf/dispatch [:state/update :selected {}])
-                     (rf/dispatch [:state/update :editors {}]))
-                   (rf/dispatch [:navigate %]))]
+               (when (:user-uuid @original-params)
+                 [menu (visible-pages menu-pages (:super-admin? @original-params))
+                  #(if @dirty-state?
+                     (when (js/confirm (str "Your work in progress will be lost. Are you sure you want to continue?"))
+                       (rf/dispatch [:navigate %])
+                       (rf/dispatch [:state/update :selected {}])
+                       (rf/dispatch [:state/update :editors {}]))
+                     (rf/dispatch [:navigate %]))
+                  (when (:super-admin? @original-params) [publish-button])
+                  {:gravatar-hash (:gravatar-hash @original-params)
+                   :pages         (visible-pages account-pages (:super-admin? @original-params))}])
+               [publish-results]
                [app-sidebar]
                [page-component (or params @original-params)]]
 
@@ -140,7 +156,6 @@
                      (reset! original-params
                              (js->clj params :keywordize-keys true))
                      @original-params)]
-    (update-config (:client-config clj-params))
     (render-root cur-params)
     (rf/dispatch-sync [:initialize])))
 

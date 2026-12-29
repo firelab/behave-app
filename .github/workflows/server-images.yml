@@ -1,0 +1,222 @@
+name: Server images
+
+# Builds, scans, signs and publishes the Behave web images (behave,
+# behave-cms, datomic) to GHCR for every commit on main, tagged
+# sha-<commit>. Nothing deploys from here: the VMs pull, and are to accept
+# only images signed here, on main, for the commit they want. Promotion to
+# staging or prod reuses the same images; nothing is rebuilt.
+#
+# On a pull request that touches the images it only builds them, with no
+# secrets, no push and read-only access. See deploy/README.org "Image builds".
+#
+# No path filters: every commit on main must get images, or it can't be
+# promoted. The desktop app is released by release.yml / jar-builder.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "projects/behave/**"
+      - "projects/behave_cms/**"
+      - "bases/**"
+      - "components/**"
+      - "**/deps.edn"
+      - ".github/workflows/server-images.yml"
+  workflow_dispatch:
+
+# Nothing by default; each job asks for what it needs.
+permissions: {}
+
+# On main: one run per commit, never cancelled, so every commit gets images.
+# On a pull request: a new push replaces the run for the old one.
+concurrency:
+  group: server-images-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # GHCR names must be lower case (firelab/behave-app already is).
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+  # Tools by version, and by digest or checksum-database where possible.
+  TRIVY_IMAGE: docker.io/aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  SYFT_IMAGE: docker.io/anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+  # `go run`/`go install` check these against sum.golang.org.
+  OSV_SCANNER: github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.0
+  # Same version as Ubuntu 26.04's cosign package, which verifies on the VMs.
+  # Don't move to v3 alone: it signs in a new format by default.
+  COSIGN: github.com/sigstore/cosign/v2/cmd/cosign@v2.6.2
+
+jobs:
+  check:
+    name: Build only (pull request)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (linux/amd64), without pushing
+        env:
+          GIT_SHA: ${{ github.sha }}
+          OUT: ${{ runner.temp }}/images
+          PUSH: "false"
+        run: deploy/ci/build-images.sh
+
+  build:
+    name: Build, scan, sign
+    # Only main can deploy (the identity the VMs accept), so a manual run on
+    # any other ref builds nothing.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write       # push to ghcr.io
+      id-token: write       # cosign keyless (Fulcio) and build provenance
+      attestations: write   # actions/attest-build-provenance
+    outputs:
+      behave: ${{ steps.digests.outputs.behave }}
+      behave-cms: ${{ steps.digests.outputs.behave-cms }}
+      datomic: ${{ steps.digests.outputs.datomic }}
+      subject: ${{ steps.digests.outputs.subject }}
+      scan: ${{ steps.scan.outputs.summary }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Build and push (linux/amd64)
+        env:
+          GIT_SHA: ${{ github.sha }}
+          PLATFORM: linux/amd64
+          OUT: ${{ runner.temp }}/images
+        run: deploy/ci/build-images.sh
+
+      - name: Read the digests
+        id: digests
+        env:
+          OUT: ${{ runner.temp }}/images
+        run: |
+          for n in behave behave-cms datomic; do
+            echo "$n=$(jq -r --arg n "$n" '.[$n]' "$OUT/digests.json")" >> "$GITHUB_OUTPUT"
+          done
+          # Free text: passed on through env, never into a script.
+          echo "subject=$(git log -1 --format=%s | tr -d '\r' | cut -c1-100)" >> "$GITHUB_OUTPUT"
+
+      - name: Scan (Trivy gate; SBOM; OSV on the SBOM)
+        id: scan
+        env:
+          OUT: ${{ runner.temp }}/scan
+          B: ${{ env.IMAGE_PREFIX }}/behave@${{ steps.digests.outputs.behave }}
+          C: ${{ env.IMAGE_PREFIX }}/behave-cms@${{ steps.digests.outputs.behave-cms }}
+          D: ${{ env.IMAGE_PREFIX }}/datomic@${{ steps.digests.outputs.datomic }}
+        run: |
+          set +e
+          summary=$(deploy/ci/scan-images.sh "$OUT" behave="$B" behave-cms="$C" datomic="$D")
+          rc=$?
+          set -e
+          echo "summary=$summary" >> "$GITHUB_OUTPUT"
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          if ((rc != 0)); then
+            echo "::error::Fixable CRITICAL vulnerability in an OS package (see the scan reports)"
+          fi
+          exit "$rc"
+
+      - name: Keep the scan reports and SBOMs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-${{ github.sha }}
+          path: ${{ runner.temp }}/scan
+          retention-days: 90
+
+      - name: Install cosign
+        run: |
+          go install "$COSIGN"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # Keyless: the certificate names this workflow, refs/heads/main and the
+      # commit; the VMs are to accept nothing else. Each SBOM is attached as an
+      # attestation.
+      - name: Sign the images and attach the SBOMs
+        env:
+          OUT: ${{ runner.temp }}/scan
+          B: ${{ env.IMAGE_PREFIX }}/behave@${{ steps.digests.outputs.behave }}
+          C: ${{ env.IMAGE_PREFIX }}/behave-cms@${{ steps.digests.outputs.behave-cms }}
+          D: ${{ env.IMAGE_PREFIX }}/datomic@${{ steps.digests.outputs.datomic }}
+        run: |
+          for pair in behave="$B" behave-cms="$C" datomic="$D"; do
+            name=${pair%%=*} ref=${pair#*=}
+            cosign sign --yes "$ref"
+            cosign attest --yes --type spdxjson --predicate "$OUT/$name.spdx.json" "$ref"
+          done
+
+      - name: Provenance (behave)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_PREFIX }}/behave
+          subject-digest: ${{ steps.digests.outputs.behave }}
+          push-to-registry: true
+          create-storage-record: false   # would need another permission
+
+      - name: Provenance (behave-cms)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_PREFIX }}/behave-cms
+          subject-digest: ${{ steps.digests.outputs.behave-cms }}
+          push-to-registry: true
+          create-storage-record: false   # would need another permission
+
+      - name: Provenance (datomic)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_PREFIX }}/datomic
+          subject-digest: ${{ steps.digests.outputs.datomic }}
+          push-to-registry: true
+          create-storage-record: false   # would need another permission
+
+  # Mattermost (#behave): the build's outcome. MATTERMOST_WEBHOOK_URL is a
+  # repository secret; this workflow has no pull_request trigger, so no pull
+  # request run ever sees it. Never fails the workflow (notify.sh exits 0).
+  notify:
+    name: Tell Mattermost
+    needs: build
+    if: always() && needs.build.result != 'skipped'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      MATTERMOST_WEBHOOK_URL: ${{ secrets.MATTERMOST_WEBHOOK_URL }}
+      RESULT: ${{ needs.build.result }}
+      SUBJECT: ${{ needs.build.outputs.subject }}
+      SCAN_SUMMARY: ${{ needs.build.outputs.scan }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out the CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/ci
+      - name: Post the result
+        run: |
+          if [[ $RESULT == success ]]; then
+            deploy/ci/notify.sh dev "Images built and signed: behave-app \`${GITHUB_SHA::7}\` ${SUBJECT}
+          Scan: ${SCAN_SUMMARY}
+          [Workflow run](${RUN_URL})"
+          else
+            deploy/ci/notify.sh dev "Server image build FAILED for behave-app \`${GITHUB_SHA::7}\` (build, scan gate or signing); this commit can't be deployed.
+          [Workflow run](${RUN_URL})"
+          fi

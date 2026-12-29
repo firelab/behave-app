@@ -1,0 +1,156 @@
+#+TITLE: Behave server
+
+* Per-visitor worksheets (website mode)
+The desktop app keeps every worksheet in one SQLite database. On the website
+each visitor instead gets their own short-lived database, identified by an
+anonymous signed cookie. See =UNIQUE_DB_PER_USER_PLAN.org= at the repo root
+for the design.
+
+In short: no login. A visitor's first change creates their own database
+and a 24-hour cookie naming it; every later change extends both by 24
+hours. A database untouched for 24 hours is deleted within the hour after.
+Each is capped at 50 MB. Visitors keep anything they want by saving a
+=.bp7= file, and can open it again later.
+
+** Storage
+- Each visitor's database is =<:worksheets :data-dir>/visitors/<visitor-id>.sqlite=
+  (=behave.visitor.storage=).
+- A visitor ID is 128 random bits as unpadded URL-safe base64 (22
+  characters). Anything else is refused before it is used in a path, as is
+  any path that would resolve outside the =visitors= directory.
+- The =visitors= directory is 0700 and each database 0600.
+- A database is created on the visitor's first write, never by loading the
+  page or reading.
+- Each database has its own =datom-store= context (=:conn=, =:storage=,
+  =:tx-index=), so incremental syncs never mix visitors' changes. The desktop
+  app uses the default context, as before.
+- Open databases are cached by visitor ID (=behave.visitor.cache=): at most
+  200 open, least recently used closed first, and any idle for 10 minutes
+  closed. Requests for one visitor share its context and take turns with it,
+  because a SQLite storage shares one JDBC connection. A context a request is
+  using is never closed.
+
+** Config and keys
+Per-visitor mode is off unless =config.edn= turns it on:
+#+begin_src clojure
+{:worksheets {:per-visitor? true
+              :data-dir     "/var/lib/behave/worksheets"
+              :visitor-key  {:private-key "/etc/behave/keys/behave-visitor.pem"
+                             :public-key  "/etc/behave/keys/behave-visitor.pub.pem"
+                             :key-id      "behave-visitor-1"}}}
+#+end_src
+=config.web.example.edn= is a complete web-server config with every
+=:worksheets= key and its default (=max-db-mb= 50, =ttl-hours= 24,
+=sweep-minutes= 60, =max-open= 200, =idle-minutes= 10,
+=new-visitors-per-hour= 100, =min-free-mb= 1024, =trusted-proxies= none).
+=:client :jar-local?= must be false on a web server.
+- =scripts/gen-jwt-keys.sh [dir]= makes the =behave-visitor= Ed25519 pair
+  (into =.keys/=, which git ignores, by default). It is separate from
+  Behave's sync key, so each can be rotated on its own.
+- The server refuses to start in per-visitor mode when the key files are
+  missing or unreadable, =:data-dir= is unset, a limit isn't a positive
+  integer, or =:client :jar-local?= is true.
+- In per-visitor mode the shared worksheet database
+  (=:database :config :store :path=) is never opened.
+- With =:per-visitor? false= (the default, and always for the desktop app)
+  none of this is read and no key is needed.
+
+** The visitor cookie
+- =behave_visitor= holds an EdDSA JWT: =iss= / =aud= =behave=, =typ visitor=,
+  =sub= the visitor ID, =iat=, =exp=, =jti=, and the key's =kid= in the
+  header (=behave.visitor.token=, using =components/jwt=, which rejects
+  =alg none= and =HS*=).
+- Attributes: =HttpOnly; SameSite=Strict; Path=/; Max-Age=86400=, plus
+  =Secure= except in dev mode (plain http).
+- A missing, expired, forged or wrong-key token, or one naming an unknown
+  =kid= or an ID of the wrong shape, means a new visitor with no worksheets,
+  never an error and never another visitor's data.
+- The cookie is issued on a visitor's first successful write and re-issued
+  with a fresh 24 h expiry on every later one. Reads never extend it.
+
+** Endpoints in per-visitor mode
+- =GET /api/init= returns the visitor's datoms, or none for a new visitor.
+  Unlike the desktop app, it never resets a shared connection.
+- =GET /api/sync= (all datoms, or those after =?tx=) reads only the visitor's
+  database and never creates one.
+- =POST /api/sync= writes to the visitor's database, creating it (and, for a
+  new visitor, their ID and cookie) on the first write.
+- Every state-changing POST must carry =X-Requested-With: XMLHttpRequest=,
+  or a body type a cross-site page can't send without a CORS preflight
+  (e.g. =application/edn= from =navigator.sendBeacon=, which can't set
+  headers). Otherwise it gets 403 (=behave.visitor.handlers/csrf-ok?=).
+- =POST /api/open= replaces only the visitor's own database with the
+  uploaded =.bp7= (checked to be a Behave worksheet file first), and Save
+  then returns the whole file, as on the desktop. Uploads are written
+  owner-only under =<:data-dir>/tmp=, refused with 413 past =:max-db-mb=
+  (the oversized file is never kept), and always deleted afterwards. The
+  desktop app keeps ring's default upload handling.
+- =POST /api/save= builds the download from the visitor's own database only
+  (their worksheet by =ws-uuid=, or the whole database after an open) into
+  an owner-only temp file under =<:data-dir>/tmp=, which is deleted when the
+  response stream is closed. Another visitor's =ws-uuid= gets 400.
+- =/api/close= (the desktop app's shutdown counter) is 404 in per-visitor
+  mode.
+
+** Limits
+- Each visitor database is capped at =:max-db-mb= (50). A write that would
+  take it past the cap (its size on disk plus the request body) gets 413 and
+  changes nothing; so does an upload over the cap. In per-visitor mode no
+  request body over the cap is read at all, with or without a
+  Content-Length (=behave.visitor.limits/wrap-body-limit=).
+- New visitor IDs are rate-limited per client address
+  (=:new-visitors-per-hour=, default 100, generous because a classroom
+  shares one address); over it, a new visitor's first write gets 429.
+  =X-Forwarded-For= is believed only from =:trusted-proxies= (default none),
+  using the same logic as the CMS (=components/rate_limit=).
+- No new visitor database is created while =:data-dir= has less than
+  =:min-free-mb= (default 1024) free; the request gets 503, and the refusal
+  is logged. Existing databases keep working.
+
+** Sweep
+- Runs in the server: once at startup, then every =:sweep-minutes= (60)
+  (=behave.visitor.sweep=).
+- Deletes every visitor database whose last write (file modification time)
+  is more than =:ttl-hours= (24) ago, so a database lives at most about 25
+  hours. Its cached connection is closed first; one a request is using is
+  left for the next sweep.
+- Also deletes upload and download temp files in =<:data-dir>/tmp= older
+  than an hour (normally they're deleted at once).
+- Logs only counts and bytes freed, never visitor IDs or content.
+
+** What visitors see
+- In per-visitor mode every page carries a small, dismissible note in the
+  bottom-left corner: worksheets on this site are kept for 24 hours after
+  the last change; use Save to keep a copy. The desktop app never shows it.
+
+** Desktop mode
+With =:per-visitor? false= (the default) nothing above applies: one
+worksheet database shared by every client, =/api/init= resetting and
+reconnecting it, =/api/open= swapping it, =/api/save= returning the opened
+file, =/api/close= counting windows, no cookie and no CSRF check.
+=behave.visitor.desktop-test= pins this down.
+
+** Checking a running server
+=scripts/check-per-visitor.sh [base-url] [data-dir]= drives two anonymous
+visitors through init, sync, save and open and fails if either sees or
+changes the other's worksheets, or if CSRF, =/api/close= or temp-file
+cleanup misbehave. Pass the data dir only for a local server.
+
+** Rollout
+On each web server:
+1. Generate the visitor key pair on the server, never in git:
+   =scripts/gen-jwt-keys.sh /etc/behave/keys= (existing keys are kept), and
+   make the private key readable only by the app user.
+2. Set =:worksheets= in =resources/config.edn= from =config.web.example.edn=:
+   =:per-visitor? true=, =:data-dir=, =:visitor-key=, and
+   =:trusted-proxies= for nginx. Keep =:client :jar-local? false=.
+3. Deploy and restart. The server refuses to start if the key or data dir
+   is missing, and logs "Per-visitor worksheets on" when it starts.
+4. Delete the old shared worksheet database outright, with no backup (the
+   decision of 2026-12-18): the file at =:database :config :store :path=,
+   plus any =-journal= / =-wal= / =-shm= beside it. Per-visitor mode never
+   opens it.
+5. Confirm two browsers don't share data:
+   =scripts/check-per-visitor.sh https://<host>= must end "All checks
+   passed". By hand: make a worksheet with a note in one browser; a private
+   window must show none of it.

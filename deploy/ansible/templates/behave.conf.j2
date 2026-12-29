@@ -1,0 +1,77 @@
+# {{ ansible_managed }}
+# Defines behave_app and behave_cms: a symlink to blue.conf or green.conf.
+include /etc/nginx/behave/active.conf;
+
+proxy_http_version 1.1;
+proxy_set_header Host              $host;
+proxy_set_header X-Real-IP         $remote_addr;
+proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto https;
+proxy_read_timeout 300s;
+
+# TLS for every site. TLS 1.3 key exchange is hybrid post-quantum
+# (X25519MLKEM768) first. TLS 1.2 has no post-quantum option; it stays for old
+# clients, with forward-secret AEAD ciphers only (Mozilla "intermediate"). The
+# TLS version is settled before nginx knows the site name, so it can only be
+# limited for every site on the VM at once (ssl_protocols in nginx.conf).
+# Ubuntu's nginx.conf already sets ssl_protocols TLSv1.2 TLSv1.3 and
+# ssl_prefer_server_ciphers off, which can't be repeated here.
+ssl_certificate           {{ tls_cert }};
+ssl_certificate_key       {{ tls_key }};
+ssl_ecdh_curve            X25519MLKEM768:X25519:prime256v1;
+ssl_ciphers               ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+# Ticket keys live in memory until a reload and would unlock every resumed
+# session recorded since; the session cache keeps resumption without them.
+ssl_session_tickets       off;
+ssl_session_cache         shared:BehaveTLS:10m;
+ssl_session_timeout       1d;
+
+# Keep the CMS secret token (?auth-token=...) out of the access log.
+map $request_uri $redacted_request_uri {
+    "~*^(?<pre>.*[?&]auth-token=)[^&]*(?<post>.*)$" "${pre}REDACTED${post}";
+    default $request_uri;
+}
+# tls= and group= show which clients still need TLS 1.2 or classical key exchange.
+log_format redacted '$remote_addr - $remote_user [$time_local] '
+                    '"$request_method $redacted_request_uri $server_protocol" '
+                    '$status $body_bytes_sent "$http_referer" "$http_user_agent" '
+                    'host=$host tls=$ssl_protocol group=$ssl_curve';
+
+# Anything that isn't one of our names: no certificate, no redirect, no site.
+server {
+    listen 80 default_server;
+    listen 443 ssl default_server;
+    server_name _;
+    include /etc/nginx/behave/site.conf;
+    ssl_reject_handshake on;
+    return 444;
+}
+
+server {
+    listen 80;
+    server_name {{ sites[env].behave }} {{ sites[env].cms }};
+    include /etc/nginx/behave/site.conf;
+    location / { return 301 https://$host$request_uri; }
+}
+
+# Behave
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name {{ sites[env].behave }};
+    include /etc/nginx/behave/site.conf;
+    client_max_body_size 75m;
+    # Only the CMS may trigger this, over the internal network.
+    location ^~ /api/vms-sync { return 404; }
+    location / { proxy_pass http://behave_app; }
+}
+
+# Behave CMS: reachable from anywhere; its own sign-in protects it.
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name {{ sites[env].cms }};
+    include /etc/nginx/behave/site.conf;
+    client_max_body_size 500m;   # CMS uploads
+    location / { proxy_pass http://behave_cms; }
+}

@@ -1,5 +1,15 @@
 {:database {:config {:store {:backend :file :path "~/.behave/db"}}}
  :site     {:title       "BehavePlus 7"
             :description "Wildfire Analysis toolkit."}
- :server   {:http-port 4040
-            :mode      "dev"}}
+ :server   {:http-port 8081
+            :mode      "dev"}
+ :logging  {:log-dir ""}
+ ;; VMS sync with a local CMS (projects/behave_cms/config.example.edn). Key paths are
+ ;; relative to projects/behave; make the keys with scripts/gen-jwt-keys.sh (they land
+ ;; in .keys/, which git ignores). Dev mode uses the same signed JWTs as production.
+ :vms      {:url             "http://localhost:8082"
+            ;; Behave signs its pulls from the CMS (GET /sync, /clj/sync-images) with this key.
+            :key-path        "../../.keys/behave.pem"
+            :key-id          "behave-server-1"
+            ;; The CMS's Publish button (POST /api/vms-sync) must be signed by one of these.
+            :cms-public-keys {"cms-1" "../../.keys/cms.pub.pem"}}}

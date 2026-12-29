@@ -65,7 +65,7 @@
 ;; Table taken from behave-mirror/src/behave/species_master_table.cpp
 #_{:clj-kondo/ignore [:missing-docstring]}
 (def species-master-table
-  (with-open [reader (io/reader "projects/behave_cms/resources/public/csv/mortality_tree_species_master_table.csv")]
+  (with-open [reader (io/reader "projects/behave_cms/resources/csv/mortality_tree_species_master_table.csv")]
     (csv-data->maps (doall (csv/read-csv reader)))))
 
 #_{:clj-kondo/ignore [:missing-docstring]}

@@ -1,7 +1,6 @@
 (ns behave.schema.queries
-  (:require #?(:cljs [datascript.core :as d]
-               :clj  [datahike.api :as d])
-            [behave.schema.rules :refer [all-rules]]))
+  (:require [behave.schema.rules :refer [all-rules]]
+            [datascript.core :as d]))
 
 (defn q-with-rules [query conn & args]
   (apply d/q query conn all-rules args))

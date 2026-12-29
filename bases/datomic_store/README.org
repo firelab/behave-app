@@ -8,13 +8,16 @@ See [[../../README.org][Polylith Readme]]
 ** Running
 
 *** Running the Transactor
+Copy =config/datomic-sql.example.properties= to =config/datomic-sql.properties=
+(ignored by git) and set =sql-password=; the example's =datomic= is for local
+dev only.
 #+BEGIN_SRC bash
   bb transactor
 #+END_SRC
 
 *** Running the Datomic Console
 #+BEGIN_SRC bash
-  bb console
+  DATOMIC_SQL_PASSWORD=... bb console
 #+END_SRC
 
 Then visit [[http://localhost:8000/browse][localhost:8000/browse]]

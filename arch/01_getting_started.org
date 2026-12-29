@@ -37,10 +37,20 @@ Prev: [[file:00_index.org][0. Architecture Overview]] | Next: [[file:02_building
 Be sure that PostgreSQL is running on port 5432.
 
 #+BEGIN_SRC bash
-  cd /bases/datomic_store/sql/
-  psql -U postgres -f 01_setup.sql # Creates the Datomic DB, User
+  export DATOMIC_SQL_PASSWORD=datomic   # local dev only; use a generated one on a server
+  cd bases/datomic_store/sql/
+  psql -U postgres -v password="$DATOMIC_SQL_PASSWORD" -f 01_setup.sql # Creates the Datomic DB, User
   psql -U datomic datomic -f 02_tables.sql # Sets up the KV table
+  cd ../config
+  cp datomic-sql.example.properties datomic-sql.properties # ignored by git; set sql-password
 #+END_SRC
+
+No Datomic password is built in. The transactor reads =sql-password= from
+=bases/datomic_store/config/datomic-sql.properties=, the CMS reads
+=:database :user= / =:password= from its =config.edn= (or =DATOMIC_SQL_USER= /
+=DATOMIC_SQL_PASSWORD=), and =bb console= reads the same two environment
+variables. Use URL-safe characters (e.g. =openssl rand -hex 24=): the password
+goes into a JDBC URL as is.
 
 **** Running the Transactor
 #+BEGIN_SRC bash

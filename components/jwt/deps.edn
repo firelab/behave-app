@@ -1,0 +1,4 @@
+{:paths   ["src"]
+ :deps    {buddy/buddy-sign       {:mvn/version "3.5.351"}
+           org.clojure/data.json {:mvn/version "1.0.0"}}
+ :aliases {:test {:extra-paths ["test"]}}}

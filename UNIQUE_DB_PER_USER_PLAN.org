@@ -1,0 +1,445 @@
+#+TITLE: A separate, short-lived worksheet database per visitor
+#+DATE: 2026-12-18
+#+TODO: TODO NEXT WAIT | DONE SKIP
+
+* Why
+Behave's server was built as a single-user desktop server, and the website
+reuses it. Every visitor therefore shares one worksheet database:
+- =GET /api/sync= and =/api/init= return every visitor's worksheets,
+  notes included, to anyone.
+- =POST /api/sync= lets anyone change anyone's worksheets.
+- =/api/open= swaps the one global connection to an uploaded file for
+  *every* visitor. The next visitor's worksheet lands in that file, and their
+  "Save" hands back someone else's file.
+- Temp files from open/save can be read by any user and are never deleted.
+Reproduced with two clients on 2026-12-17 (see the rj-security-fixes report).
+
+* Decisions (RJ, 2026-12-18)
+- One database per visitor, identified by an anonymous signed JWT (no login).
+- Ephemeral by design:
+  - Lifetime: *24 hours*. A visitor's token and database expire 24 h after
+    their last write.
+  - Size cap: *50 MB* per visitor database.
+  - Sweep: *hourly*, delete every visitor database whose last write is more
+    than 24 h ago, so a database lives at most ~25 h.
+- Visitors keep anything they want to keep by saving a =.bp7= file.
+- The existing shared database is *deleted outright* at cutover, with no
+  backup.
+- No "Clear my worksheets" button: the 24 h expiry is enough.
+
+* Where the global state lives today
+- =bases/datom_store/src/datom_store/main.clj=: process-wide =conn=,
+  =storage= and =tx-index= atoms (lines ~23-97). =latest-datoms= reads the
+  shared =tx-index=, so incremental syncs mix every visitor's changes.
+- =projects/behave/src/clj/behave/init.clj=: =/api/init= releases and
+  reconnects the *global* connection on every page load. =active-clients=
+  is global too.
+- =projects/behave/src/clj/behave/open.clj=: =current-worksheet-atom= is
+  global; =/api/open= replaces the global connection.
+- =projects/behave/src/clj/behave/save.clj=: reads =@@s/conn=; writes temp
+  files with default permissions and never deletes them.
+- =projects/behave/src/clj/behave/sync.clj=: uses =@s/conn= / =s/conn=.
+- The functions themselves already take a connection argument
+  (=export-datoms=, =sync-datoms=, =latest-datoms=), so the change is mostly
+  /which/ connection is passed.
+
+* Design
+** Visitor token
+- The visitor ID is 128 random bits (SecureRandom, URL-safe).
+- JWT claims: =iss= / =aud= =behave=, =typ visitor=, =sub <visitor-id>=,
+  =iat=, =exp= (+24 h), =jti=, and a =kid= header.
+- Signed with a dedicated Ed25519 key pair, =behave-visitor=, using the
+  existing =components/jwt= (EdDSA only; =none= / HS* rejected).
+  Separate from Behave's sync key, so each can be rotated on its own.
+- Cookie =behave_visitor=: =HttpOnly; Secure; SameSite=Strict; Path=/;
+  Max-Age=86400=.
+- Sliding: every successful write re-issues the token with a fresh 24 h
+  =exp=. Reads don't extend it.
+- A missing, expired, or wrong-key/kid token means a new visitor (fresh ID,
+  empty worksheets), never an error page.
+- The token's security comes from the random ID; the JWT adds expiry, key
+  rotation and room for future claims. A forged or stolen *ID* is no easier
+  to guess than any 128-bit secret.
+
+** Per-visitor storage
+- File: =<:worksheets :data-dir>/visitors/<visitor-id>.sqlite=. The
+  directory is 0700, files 0600, owned by the app user. The visitor ID is
+  validated as URL-safe base64 before it's used in a path.
+- Created *lazily*, on a visitor's first write. Loading the page and reading
+  never create a file; a visitor with no database gets an empty export.
+- =datom-store= gains a per-visitor context ={:conn :storage :tx-index}=, in
+  place of the global atoms when per-visitor mode is on. Its listener writes
+  to that context's own =tx-index=.
+- Connection cache keyed by visitor ID, with LRU eviction and idle close
+  (e.g. 10 min, at most 200 open), so SQLite handles stay bounded.
+
+** Endpoints in per-visitor mode
+| Endpoint | Today | Per visitor |
+|----------+-------+-------------|
+| =/api/init= | releases and reconnects the global connection | returns this visitor's datoms (empty for a new visitor); no global reset |
+| =GET /api/sync= | global connection and =tx-index= | this visitor's connection and =tx-index= |
+| =POST /api/sync= | writes to the global database | writes to this visitor's database (created lazily); refused (413) if it would exceed 50 MB; re-issues the token |
+| =/api/open= | swaps the global connection to the upload | loads the upload into this visitor's own database (replacing it), and tracks "opened file" per visitor; size-capped |
+| =/api/save= | global connection; world-readable temp file kept forever | this visitor's worksheet into a private temp file (0600) that is deleted once the response is sent |
+| =/api/close= | desktop-only shutdown counter (armed only with =:client :jar-local? true=) | returns 404 in per-visitor mode |
+- Every state-changing POST also needs the =X-Requested-With= CSRF header,
+  as in the CMS.
+
+** Limits
+- 50 MB per visitor database, checked before a write commits and on
+  =/api/open= uploads.
+- New visitor IDs are rate-limited per client IP: they're issued on first
+  write, so this caps how fast anonymous databases can be created. Use the
+  trusted-proxy client-IP logic from the auth branch (=X-Forwarded-For=
+  only from configured proxies).
+- A global disk guard: refuse new visitor databases when free space in
+  =:data-dir= falls below a threshold, and log it.
+
+** Sweep (hourly)
+- Runs in-process: once at startup, then every hour. It deletes visitor
+  databases whose last write is older than 24 h, along with stray temp files
+  from open/save, closing any cached connection first.
+- It logs only counts and bytes freed, never visitor IDs or worksheet content.
+
+** Modes
+- Config: =:worksheets {:per-visitor? true :data-dir "..." :max-db-mb 50
+  :ttl-hours 24 :sweep-minutes 60 :visitor-key {...}}=.
+- =:per-visitor? false= (the default) keeps today's single-user behaviour
+  for the *desktop app* (Conveyor/CEF builds) exactly as it is. Only the web
+  servers turn it on.
+
+* Phases
+Each task ends with the work-loop gates: Add tests, Tests pass,
+Documentation updates. Test commands: Behave =cd projects/behave && bb
+test:clj=; CMS =cd projects/behave_cms && bb test:clj=; clj-kondo (no new
+warnings vs. HEAD) and cljfmt on changed files. Commit after every task (code,
+plus this file's progress).
+
+** Phase 1: Per-visitor storage [3/3]
+*** DONE Make datom-store connections per context
+- [X] Replace the global =conn= / =storage= / =tx-index= use with a context
+  map ={:conn :storage :tx-index}=. Keep a default context so existing
+  callers (desktop, CMS-free paths) behave exactly as today.
+  (=new-context=, =default-context=, =context-conn=; the old arities act on
+  the default context.)
+- [X] The =record-tx= listener writes to its own context's =tx-index=;
+  =latest-datoms= reads it. (=tx-recorder=)
+- [X] Tests: two contexts don't see each other's datoms or =tx-index=; the
+  default context matches today's behaviour.
+  (=bases/datom_store/test/datom_store/main_test.clj=, now part of Behave's
+  =bb test:clj=)
+- [X] Add tests
+- [X] Tests pass (Behave: 7 tests / 49 assertions)
+- [X] Documentation updates (namespace and function docstrings)
+*** DONE Visitor storage paths and permissions
+- [X] Validate visitor IDs (URL-safe base64, fixed length) before using them
+  in a path. Resolve =<:data-dir>/visitors/<id>.sqlite= and refuse anything
+  outside that directory. (=behave.visitor.storage/db-file=)
+- [X] Create the directory 0700 and files 0600; create a file only on first
+  write. (=open!= is the only creator; the file is chmodded right after
+  SQLite creates it, inside the already-0700 directory.)
+- [X] Tests:
+  - traversal IDs (=../x=, =%2e%2e=, absolute paths, wrong length) are rejected
+  - modes are 0700 / 0600
+  - no file exists before the first write
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/storage_test.clj=)
+- [X] Tests pass (Behave: 14 tests / 110 assertions)
+- [X] Documentation updates (new =projects/behave/README.org=, ns docstring)
+*** DONE Per-visitor connection cache
+- [X] Cache contexts by visitor ID, with LRU eviction (max open, e.g. 200)
+  and closing after 10 min idle (closes the SQLite storage).
+  (=behave.visitor.cache=; =evict-idle!= is called by a timer wired up in
+  Phase 3/4.)
+- [X] Thread safety: concurrent requests for the same visitor share one
+  context; a closing context is never handed out. Found while testing:
+  concurrent transactions on one storage-sql connection fail ("database in
+  auto-commit mode"), so requests for one visitor take turns with its context.
+- [X] Tests: eviction closes storage; concurrent access is safe; reopening
+  after eviction restores the data.
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/cache_test.clj=)
+- [X] Tests pass (Behave: 20 tests / 136 assertions)
+- [X] Documentation updates (README.org, ns docstring)
+
+** Phase 2: Visitor token [2/2]
+*** DONE Visitor key and config
+- [X] Config =:worksheets {:per-visitor? :data-dir :max-db-mb 50 :ttl-hours 24
+  :sweep-minutes 60 :visitor-key {:private-key :public-key :key-id}}=.
+  Default =:per-visitor? false=. (=behave.visitor.config=; also =:max-open=
+  200 and =:idle-minutes= 10 for the cache.)
+- [X] Extend the dev key script to make a =behave-visitor= Ed25519 key pair
+  (gitignored =.keys/=). Fail fast at startup if per-visitor mode is on and
+  the key is missing. (=behave.visitor.core/start!=, called from
+  =behave.server/start-server!=; per-visitor mode also refuses
+  =:client :jar-local? true= and never opens the shared database.)
+- [X] Tests: config validation; a missing key fails startup in per-visitor
+  mode; desktop mode needs no key.
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/config_test.clj=)
+- [X] Tests pass (Behave: 26 tests / 196 assertions)
+- [X] Documentation updates (README.org "Config and keys", script header)
+*** DONE Issue and verify visitor JWTs
+- [X] Middleware: read the =behave_visitor= cookie and verify it with
+  =components/jwt= (EdDSA, =aud= / =iss= =behave=, =typ visitor=, kid). Put
+  the visitor ID on the request; with no valid token there's no visitor yet.
+  (=behave.visitor.token/wrap-visitor=, in =behave.handlers/handler-stack=;
+  inert in desktop mode. The cookie header is parsed by hand so the token
+  never lands in a request key the log redaction doesn't cover.)
+- [X] Issue a token (new 128-bit ID, =exp= +24 h) on the first write. Re-issue
+  with a fresh =exp= on every successful write; reads never extend it.
+  (A handler names the visitor it wrote to as the response's =:visitor/id=;
+  only a 2xx POST turns that into a cookie.)
+- [X] Cookie: =HttpOnly; Secure= (prod); =SameSite=Strict; Path=/;
+  Max-Age=86400=. (=Secure= in every mode but dev.)
+- [X] Tests:
+  - none, expired, wrong key, unknown kid, =alg none= / HS256, wrong
+    =typ= / =aud=: each means "new visitor", never another visitor's data
+  - writes renew the cookie; reads don't
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/token_test.clj=)
+- [X] Tests pass (Behave: 34 tests / 232 assertions)
+- [X] Documentation updates (README.org "The visitor cookie", ns docstring)
+
+** Phase 3: Endpoints in per-visitor mode [4/4]
+*** DONE /api/init and /api/sync
+- [X] =/api/init=: no global release/reconnect in per-visitor mode. Return
+  this visitor's datoms, or an empty export with no file created.
+- [X] =GET /api/sync= reads the visitor's context.
+- [X] =POST /api/sync= writes the visitor's context, creating it lazily;
+  issues or renews the token; requires the =X-Requested-With= header.
+  (=behave.visitor.handlers=; =behave.init= / =behave.sync= delegate in
+  per-visitor mode and are otherwise unchanged. Empty =:tx-data= gets 400
+  rather than creating a database. The client now sends the header.)
+  Assumption: =navigator.sendBeacon= (the =pagehide= flush) can't set
+  headers, so a body type a cross-site page can't send without a preflight
+  (=application/edn=) is accepted in place of the header. It gives the same
+  protection; see =csrf-ok?=.
+- [X] Tests (isolation):
+  - A's writes are invisible to B on init and sync, B can't change A's
+    data, and this holds under concurrent requests
+  - a POST without the CSRF header gets 403
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/endpoints_test.clj=,
+  through the real handler stack)
+- [X] Tests pass (Behave: 40 tests / 272 assertions)
+- [X] Documentation updates (README.org "Endpoints in per-visitor mode")
+*** DONE /api/open
+- [X] Load an uploaded =.bp7= into the visitor's own database (replacing it),
+  through a private temp file (0600) that's deleted afterwards. Track the
+  "opened file" per visitor, not in the global =current-worksheet-atom=.
+  (=behave.visitor.handlers/open-handler=: the upload is checked to be a
+  worksheet file, then atomically moved over the visitor's database while
+  its cached context is closed; 409 if another of the visitor's requests
+  holds it. =behave.visitor.core/mark-opened!= tracks it.)
+- [X] Enforce the 50 MB cap on uploads. (=behave.visitor.upload/capped-store=
+  replaces ring's default multipart store in per-visitor mode: owner-only
+  files under =<:data-dir>/tmp=, stopped and deleted past the cap. The
+  default store wrote any size, world-readable, to the system temp dir.)
+- [X] Tests: A's open doesn't affect B; an oversized upload gets 413; no
+  temp file is left behind. (Also: junk files get 400, a new visitor can
+  open, and open needs the CSRF header.)
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/open_test.clj=; the
+  browser harness moved to =behave.visitor.harness=)
+- [X] Tests pass (Behave: 45 tests / 298 assertions)
+- [X] Documentation updates (README.org)
+*** DONE /api/save
+- [X] Build the download from the visitor's context into a private temp file
+  (0600), and delete it once the response body has been sent.
+  (=behave.save/visitor-save-handler=: the body is a stream that deletes its
+  file on close, which ring does after sending. After an open, the whole
+  database is saved, as on the desktop; =d/store= refuses a db stored
+  elsewhere, so its datoms are copied into a fresh one.)
+- [X] Tests: the save returns only A's worksheet; B can't save A's worksheet
+  by ws-uuid; the temp file is gone afterwards.
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/save_test.clj=)
+- [X] Tests pass (Behave: 49 tests / 312 assertions)
+- [X] Documentation updates (README.org)
+*** DONE /api/close in per-visitor mode
+- [X] Return 404 when =:per-visitor?= is on; desktop behaviour unchanged.
+  (The counter is actually armed by =:server :mode "prod"=, not
+  =:jar-local?=; the kill timer itself only starts with =:jar-local?=.)
+- [X] Tests: 404 in per-visitor mode; desktop mode unchanged.
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/close_test.clj=)
+- [X] Tests pass (Behave: 51 tests / 318 assertions)
+- [X] Documentation updates (README.org, docstring)
+
+** Phase 4: Limits and sweep [3/3]
+*** DONE 50 MB cap per visitor database
+- [X] Before committing a write, refuse (413) one that would take the
+  database over =:max-db-mb=; the database stays unchanged.
+  (A write is refused when the file's size on disk plus the request body
+  would pass the cap. Measured first: the storage grows by about what is
+  written, plus ~50 bytes of garbage per transaction, so a database can
+  end at most one write over. Request bodies over the cap get 413 before
+  they are read, with or without a Content-Length; before this, =wrap-params=
+  slurped any body whole.)
+- [X] Tests: crossing the cap gets 413, existing data intact; under the cap
+  works.
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/cap_test.clj=)
+- [X] Tests pass (Behave: 54 tests / 336 assertions)
+- [X] Documentation updates (README.org "Limits")
+*** DONE Rate limit new visitors and guard the disk
+- [X] Rate-limit issuing new visitor IDs per client IP, using the
+  trusted-proxy client-IP logic. (The CMS's =client-ip= and fixed-window
+  limiter moved into a new =components/rate_limit= (=rate-limit.interface=),
+  used by both; the CMS keeps its config-specific =request-ip=, and its suite
+  runs the moved tests. Behave config: =:new-visitors-per-hour= (default
+  100) and =:trusted-proxies= (default none). Over the limit: 429.)
+  Assumption: 100 an hour, since a classroom on one address may all start
+  at once.
+- [X] Refuse new visitor databases when free space in =:data-dir= is below a
+  threshold (config), and log it. (=:min-free-mb=, default 1024; 503.)
+- [X] Tests: the limit triggers after N new visitors from one IP; a spoofed
+  =X-Forwarded-For= from an untrusted peer is ignored; the disk guard refuses
+  creation.
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/new_visitor_test.clj=,
+  =components/rate_limit/test=)
+- [X] Tests pass (Behave: 63 tests / 366 assertions; CMS: 81 / 294, as before)
+- [X] Documentation updates (README.org "Limits", namespace docstrings)
+*** DONE Hourly sweep
+- [X] Run once at startup, then every =:sweep-minutes= (60). Delete visitor
+  databases whose last write is more than =:ttl-hours= (24) ago, and stray
+  open/save temp files; close any cached context first.
+  (=behave.visitor.sweep=, scheduled by =behave.visitor.core/start!=. "Last
+  write" is the file's modification time, re-checked under the cache lock
+  so a request can't write in between; a database in use waits for the next
+  sweep. Temp files go after an hour.)
+- [X] Log only counts and bytes freed.
+- [X] Tests (with an injectable clock): old databases are deleted, new ones
+  kept; a cached context is closed first; the log has no visitor IDs.
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/sweep_test.clj=)
+- [X] Tests pass (Behave: 69 tests / 390 assertions)
+- [X] Documentation updates (README.org "Sweep")
+
+** Phase 5: User notice and end-to-end checks [3/3]
+*** DONE Tell visitors their worksheets last 24 hours
+- [X] A short, unobtrusive notice in Behave's UI in per-visitor mode:
+  worksheets are kept for 24 hours; use Save to keep a copy. Hidden in
+  desktop mode. (Server-rendered in =behave.views/visitor-notice=, beside the
+  existing announcement banner: a small dismissible note, bottom left, with
+  the hours from =:ttl-hours=.)
+- [X] Tests: shown in per-visitor mode, hidden in desktop mode (cljs test or
+  rendered-page check). (Rendered-page check.)
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/notice_test.clj=)
+- [X] Tests pass (Behave: 71 tests / 397 assertions)
+- [X] Documentation updates (README.org "What visitors see")
+*** DONE Desktop mode unchanged
+- [X] With =:per-visitor? false=, the existing Behave tests and behaviour are
+  unchanged (single global database, open/save/close as before).
+  (Every per-visitor branch is behind =visitor/per-visitor?=; the desktop
+  handlers are the old bodies, renamed =desktop-*-handler=. The client now
+  sends =X-Requested-With= on its POSTs, which the desktop ignores.)
+- [X] Tests: the full Behave suite passes in desktop mode; an explicit test
+  that one global database is still used. (=desktop_test.clj=: init, sync
+  shared between clients without cookie or CSRF header, open swapping the
+  global connection, save returning the opened file; =close_test.clj= covers
+  close.)
+- [X] Add tests (=projects/behave/test/clj/behave/visitor/desktop_test.clj=)
+- [X] Tests pass (Behave: 72 tests / 413 assertions; the 3 original tests
+  are among them, unchanged)
+- [X] Documentation updates (README.org "Desktop mode")
+*** DONE End-to-end with two visitors, and mutation checks
+- [X] Run Behave locally in per-visitor mode. Two cookie jars: A creates a
+  worksheet with a note; B's init/sync shows none of it, B can't change it,
+  A's open/save don't touch B. The sweep removes a backdated database.
+  (2026-12-18: =behave.server= on Jetty, port 18471, scratch config and
+  keys, =:sweep-minutes 1=. 38/38 scripted checks passed, among them: B's
+  init, sync and =?tx=0= were =[]=; B writing the same entity ids and
+  ws-uuid changed only B's database; a third visitor and a cookieless one
+  got 400 saving A's ws-uuid; A's open replaced only A's database; a 51 MB
+  upload got 413; no temp file was left after save, open or 413; files were
+  0600 in a 0700 dir; a forged =alg none= token read as a new visitor.
+  Sweep: B's database backdated two days was deleted by the next scheduled
+  sweep ("deleted 1 databases ... freeing 16384 bytes"), B's cookie then
+  read =[]=, A was intact, and the log held no visitor ID.)
+- [X] Mutation checks: revert the per-visitor lookup → the isolation tests
+  fail; drop the ID validation → the traversal tests fail.
+  - Every request on one shared visitor ID: endpoints/open/save tests went
+    from 0 to 16 failures and 3 errors; restored, 0 failures.
+  - =valid-id?= accepting any string: storage and token tests went to 33
+    failures and 6 errors (IDs such as =%2e%2e= and wrong lengths got a
+    path); =../x= and =../../...= were still caught by the
+    directory-confinement check. Dropping that check too: 35 failures and
+    8 errors, with =../x= now resolving. Restored, 0 failures.
+- [X] Add tests (=scripts/check-per-visitor.sh=, the end-to-end check as a
+  reusable script; re-run against a fresh server: 26/26 passed)
+- [X] Tests pass (Behave: 72 tests / 413 assertions)
+- [X] Documentation updates (README.org "Checking a running server")
+
+** Phase 6: Rollout [1/1]
+*** DONE Rollout notes and config
+- [X] README: how per-visitor mode works, its config, key generation, and the
+  24 h lifetime. (=projects/behave/README.org=, "Per-visitor worksheets".)
+- [X] Example web config with =:worksheets= set. Note that
+  =:client :jar-local?= must be false on the web servers.
+  (=projects/behave/config.web.example.edn=; per-visitor mode also refuses
+  to start with =:jar-local? true=.)
+- [X] Rollout steps:
+  - generate the visitor keys
+  - deploy
+  - *delete the old shared worksheet database outright* (path from
+    =:database :config :store :path=)
+  - confirm that two browsers don't share data
+  (README.org "Rollout"; the last step uses =scripts/check-per-visitor.sh=.
+  Not executed here: there are no real servers in this loop.)
+- [X] Add tests (SKIP if docs only, with a reason) (Not docs only: the
+  example config is checked to be valid, with defaults matching the code:
+  =example_config_test.clj=.)
+- [X] Tests pass (Behave: 73 tests / 418 assertions)
+- [X] Documentation updates (README.org)
+
+* Inbox
+** TODO Desktop default context: concurrent writes can fail
+Found in Phase 1. Two overlapping =POST /api/sync= requests on the desktop
+app (e.g. the debounced sync and the =pagehide= beacon) transact on one
+storage-sql JDBC connection at once, which can fail with "database in
+auto-commit mode". Per-visitor contexts serialize use; the default context
+does not. Unchanged here because desktop behaviour must stay exactly as is.
+
+** DONE "Request Received" logs worksheet content
+Fixed: =behave.request-log= logs only the uri, method, param names, body size
+and exception classes. Covers =init=, =sync= (and its failure path), =open= (no
+uploaded filename), =save= and =wrap-exceptions=. Tested end to end
+(=request_log_test.clj=); the tests fail when the fix is reverted.
+Found in Phase 3. =behave.init=, =behave.sync=, =behave.open= and
+=behave.save= log each request's =:params=, which for =POST /api/sync=
+includes the =:tx-data= (worksheet names, notes) and the desktop sync's
+error path logs the whole payload. On the website that writes every
+visitor's worksheet content to the server log. Suggest logging only the
+uri, method and a datom count.
+** TODO Chrome may refuse the =pagehide= sendBeacon flush
+Found in Phase 3. =flush-sync-beacon!= sends a Blob typed
+=application/edn=; Chromium has long refused =sendBeacon= with a
+non-CORS-safelisted Blob type, so the last edits before closing a tab may
+never reach the server, in desktop and web mode alike. Worth checking in a
+browser.
+
+** TODO =/api/close= on a prod web server without per-visitor mode
+Found in Phase 3. With =:server :mode "prod"= and =:jar-local? false=, any
+visitor's =GET /api/close= decrements the shared =active-clients= counter,
+and once it reaches 0 =put!= on the never-created kill channel throws (503).
+Per-visitor mode now returns 404; the plain prod web config still exposes
+it.
+
+** TODO Storage garbage is never collected
+Found in Phase 4. datascript-storage-sql keeps every replaced B-tree node,
+so a database grows ~50 bytes per transaction even when no data is added
+(measured: 2,000 one-note edits on 50 datoms took a file from 0 to 256 KB).
+=d/collect-garbage= exists in this datascript version. Harmless for 24 h
+visitor databases; on the desktop it grows forever.
+
+** TODO The ClojureScript changes weren't compiled in this loop
+The client now sends =X-Requested-With= on its sync, save and open POSTs
+(=projects/behave/src/cljs/behave/store.cljs=). clj-kondo is clean, and the
+server checks were driven with curl, but no ClojureScript build or browser
+test ran. Run =bb build-js= / =bb test:ci= and click through Save and Open
+once before release.
+
+** TODO Blocked: reading a dependency jar
+Phase 3 (=/api/open=): listing ring-core's multipart temp-file store inside
+its jar was denied by the =Read(*.jar)= permission rule, and not worked
+around. The capped store follows ring's documented =:store= contract
+instead, and the open tests exercise it through the real middleware.
+Nothing is pending unless you want the store checked against ring's source.
+
+* Out of scope
+- User accounts or cross-device sync.
+- The CMS.
+- Moving worksheets entirely into the browser (IndexedDB); that's the
+  alternative to this server-side design.

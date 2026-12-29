@@ -214,15 +214,6 @@
 
 ;;; Dev
 (rf/reg-event-fx
- :dev/export-from-vms
- (fn [_ _]
-   {:http-xhrio {:method          :get
-                 :uri             "/api/vms-sync"
-                 :response-format (ajax/text-response-format)
-                 :on-success      [:state/set :vms-export-http-results]
-                 :on-failure      [:state/set :vms-export-http-results]}}))
-
-(rf/reg-event-fx
  :dev/print
  (fn [_]
    (js/window.print)

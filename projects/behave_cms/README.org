@@ -11,6 +11,127 @@ To compile CLJS and UberJar:
 
 Then start the program: ~java --jar target/behave-cms-standalone.jar~
 
+* Authentication
+
+CMS login is a password, then a second factor. Once a user has set up an
+authenticator app, the second factor is a 6-digit code from that app (no email
+is sent). Until then it is the emailed code, and after that sign-in the user is
+taken to the Security page to set up an app. Sessions are Ed25519-signed JWTs in
+HttpOnly, SameSite=Strict cookies; there are no server-side sessions. A user may
+trust a device for 30 days. Logout, password resets, enrolment, turning the app
+off and admin resets revoke every session (=:user/token-version=).
+
+*First super-admin.* Only a super-admin can invite users, so the first one is
+added from the command line, once per database:
+=clojure -M -m behave-cms.create-admin EMAIL "FULL NAME"= (on a VM,
+=deploy/scripts/create-admin.sh=). It prints a set-password link that works
+for an hour, and refuses if any super-admin already exists or the email
+already has an account.
+
+** Passwords
+- *Hashing:* Argon2id (64 MiB, 2 iterations, 1 lane), stored as a PHC string
+  (=$argon2id$v=19$m=65536,t=2,p=1$...=), from Bouncy Castle
+  (=auth/passwords.clj=). OWASP's minimum is 19 MiB, 2, 1.
+- *Argon2id only:* a stored value in any other form, such as a bcrypt hash
+  from before, never matches; that user sets a new password with Forgot
+  password. jBCrypt is no longer a dependency. A hash made with older Argon2id
+  settings is replaced at the user's next correct login.
+- *Rules,* checked on the server as well as in the browser: 12 to 128
+  characters, no character-class rules (NIST SP 800-63B). Every byte counts
+  (bcrypt read only the first 72).
+- *Reset and invitation keys:* 256 random bits, sent in the email; only their
+  SHA-256 is stored, so a copy of the database can't be used to reset anyone.
+  Links made before this change stop working (they last 1 hour, or 7 days for
+  invitations).
+- Bouncy Castle is pinned to 1.87 in =deps.edn=; =buddy-core= alone brings 1.75.
+
+** Authenticator app (TOTP)
+Set up on the Security page (=/security=) under "Authenticator app". The user
+enters their password, scans the QR code (or types the secret) in Google
+Authenticator or any TOTP app, then enters the first code to confirm. Settings
+are the app defaults: SHA-1, 6 digits, 30-second steps, one step of drift either
+way. A code works once.
+
+On confirmation the CMS shows ten recovery codes, once. Each works once in place
+of the app code, on the code page under "Use a recovery code instead". Losing
+the phone is covered by a recovery code followed by a new set-up; with no codes
+left, a super-admin resets the user (Security page, "Reset someone's second
+factors"). A reset signs the user out and returns them to the emailed code.
+
+Turning the app off, or making new recovery codes, needs the password and a
+current app code. Enrolling needs the password only, so a stolen session cookie
+alone cannot add a second factor.
+
+Secrets are AES-256-GCM encrypted in Datomic with the key in =totp-key= (see
+Keys). Nothing secret is logged: audit lines name the event and the user's
+UUID (=second-factor sign-in-ok=, =enrol-confirm=, =admin-reset= and so on).
+
+*Runbook*
+- Lost phone, codes left: sign in with a recovery code, then Security > Set up.
+- Lost phone, no codes: a super-admin resets the user (Security > Reset).
+- =totp-key= lost or wrong: every app secret fails to decrypt, so those users
+  sign in with recovery codes or are reset by an admin. Restore the file from
+  the same place the key was generated, then re-check one login.
+- Rotating =totp-key= is not automated yet. Do not replace the file while
+  enrolled users remain, or every app secret fails to decrypt.
+
+*Blue/green:* an older CMS does not know about the authenticator app. It still
+emails codes and accepts them, so an enrolled user can sign in there with the
+emailed code and the app adds nothing. Stop the older version before any user
+enrols, and do not run both for the same users.
+
+** Passkeys (turned off for now)
+Passkeys (WebAuthn) are built but turned off: the browser has no passkey UI
+(nothing loads =authentication/passkeys.cljs=), and the server answers 404 on
+every passkey route unless =:auth :webauthn= is set in =config.edn=. Leave it
+unset: with the API on, a recently signed-in session could add a passkey and
+then sign in with it alone, without the password or app code.
+
+To bring them back, set =:auth :webauthn= (=:rp-id= and =:origin= must match
+the host the CMS is served from), require the namespace from
+=behave-cms.authentication.core=, and restore the UI from git history. See
+[[file:PASSKEYS.org][PASSKEYS.org]] for the design and the open questions. Library:
+=com.yubico/webauthn-server-core= 2.10.1 or later.
+
+To change their email, a signed-in user calls =POST /api/set-email= with
+={:password :new-email}= (there is no page for it yet). The old address is told,
+and the new one gets a link to =/verify-email= that works once, for an hour; the
+email changes only when it is opened. Account attributes (emails, super-admin
+flags) cannot be written through =/sync=.
+
+** Keys
+#+BEGIN_SRC bash
+  scripts/gen-jwt-keys.sh   # from the repo root; writes .keys/ (ignored by git)
+#+END_SRC
+- =cms.pem= / =cms.pub.pem=: the CMS signs sessions and publish requests.
+- =behave.pem= / =behave.pub.pem=: Behave signs its pulls (=GET /sync=,
+  =/clj/sync-images=).
+- =otp-pepper=: keys the hashes of emailed codes and recovery codes.
+- =totp-key=: 32 random bytes, base64. Encrypts authenticator-app secrets. The
+  generator writes it; it is never in git.
+- Production: make each pair on its own server, plus a separate build pair for
+  CI. Never commit keys or put them on a command line.
+
+** Config
+Copy [[file:config.example.edn][config.example.edn]] to =resources/config.edn=. The =:auth= map names the
+key files. =:behave-public-keys= maps each accepted Behave signer's =kid= to
+its public key: add a new kid before removing the old one to rotate, and remove
+a kid to revoke that signer. =:totp-issuer= is the name the authenticator app
+shows (required; the CMS will not start without it). =:totp-key-path= names the
+TOTP key file. =:publish :targets= lists the Behave servers that
+"Publish to Behave" (super-admins only) asks to pull. For local mail, run a
+catcher such as mailpit on port 1025.
+
+No password is built in. On a server set =:database :user= / =:password= (or
+=DATOMIC_SQL_USER= / =DATOMIC_SQL_PASSWORD=), and, when serving HTTPS from
+=./.key/keystore.pkcs12=, =:server :keystore-password= (or
+=CMS_KEYSTORE_PASSWORD=). The CMS will not start without them.
+
+** Tests
+#+BEGIN_SRC bash
+  bb test:clj   # login, codes, devices, rate limits, routing, publish, jwt, redaction, TOTP
+#+END_SRC
+
 * COMMENT To-Do's
 
 - [x] Add invitation user flow

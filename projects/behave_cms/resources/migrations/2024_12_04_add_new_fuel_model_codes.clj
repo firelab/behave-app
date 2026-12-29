@@ -37,7 +37,7 @@
        #_(map #(map edn/read-string %) (rest csv-data))))
 
 (def csv-data
-  (with-open [reader (io/reader (io/resource "public/csv/2024_12_04_new_fuel_model_codes.csv"))]
+  (with-open [reader (io/reader (io/resource "csv/2024_12_04_new_fuel_model_codes.csv"))]
     (csv-data->maps (doall (csv/read-csv reader)))))
 
 (first csv-data)

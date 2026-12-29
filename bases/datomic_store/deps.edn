@@ -5,5 +5,5 @@
         sig/datom-utils {:local/root "../../components/datom_utils"}
 
         ;; Clojure Deps
-        com.datomic/peer {:mvn/version "1.0.7075"}}
+        com.datomic/peer {:mvn/version "1.0.7745"}}
  :aliases {:test {:extra-paths ["test"]}}}

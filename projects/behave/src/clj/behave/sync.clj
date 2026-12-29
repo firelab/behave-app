@@ -1,14 +1,15 @@
 (ns behave.sync
-  (:require [datom-compressor.interface :as c]
-            [datom-store.main :as s]
-            [transport.interface :refer [clj-> mime->type]]
-            [logging.interface  :refer [log-str]])
+  (:require [behave.request-log         :as request-log]
+            [behave.visitor.core        :as visitor]
+            [behave.visitor.handlers    :as visitor-handlers]
+            [datom-compressor.interface :as c]
+            [datom-store.main           :as s]
+            [logging.interface          :refer [log-str]]
+            [transport.interface        :refer [clj-> mime->type]])
   (:import  [java.io ByteArrayInputStream]))
 
-(defn sync-handler
-  "Handler responsible for syncing Datoms to Datastore."
-  [{:keys [request-method params accept] :as req}]
-  (log-str "Request Received:" (select-keys req [:uri :request-method :params]))
+(defn- desktop-sync-handler
+  [{:keys [request-method params accept]}]
   (let [res-type (or (mime->type accept) :edn)]
     (condp = request-method
       :get
@@ -28,7 +29,16 @@
            :body    (clj-> {:success true} res-type)
            :headers {"Content-Type" accept}})
         (catch Exception e
-          (log-str "Unable to Sync with payload" (:tx-data params) (ex-message e))
+          (log-str "Unable to sync" (count (:tx-data params)) "datoms:" (request-log/failure e))
           {:status  500
            :body    (clj-> {:success false} res-type)
            :headers {"Content-Type" accept}})))))
+
+(defn sync-handler
+  "Handler responsible for syncing Datoms to Datastore: the one worksheet
+  database on the desktop, or the visitor's own in per-visitor mode."
+  [req]
+  (log-str "Request Received:" (request-log/summary req))
+  (if (visitor/per-visitor?)
+    (visitor-handlers/sync-handler req)
+    (desktop-sync-handler req)))

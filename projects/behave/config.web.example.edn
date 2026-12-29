@@ -1,0 +1,40 @@
+;; Example config for a Behave *web* server (the website), with a separate
+;; short-lived worksheet database per visitor. Copy it to resources/config.edn
+;; (which git ignores) and adjust. The desktop app uses config.standalone.edn
+;; instead and must never turn :per-visitor? on.
+;; See README.org, "Per-visitor worksheets", for how it works and how to roll out.
+{:database   {:config {:store {:backend :file :path "/var/lib/behave/db.sqlite"}}}
+ :site       {:title       "Behave 7"
+              :description "Wildfire Analysis toolkit."}
+ :server     {:http-port 8080
+              :mode      "prod"}
+ ;; Must stay false on a web server: it is the desktop app's local-jar mode,
+ ;; and per-visitor mode refuses to start with it.
+ :client     {:jar-local? false}
+ :logging    {:log-dir "/var/log/behave"}
+ :worksheets {:per-visitor?          true
+              ;; Holds visitors/ (one SQLite file per visitor) and tmp/. Owned by
+              ;; the app user; Behave makes both subdirectories 0700.
+              :data-dir              "/var/lib/behave/worksheets"
+              ;; Make with scripts/gen-jwt-keys.sh on the server; never commit.
+              ;; Separate from Behave's sync key, so each rotates on its own.
+              :visitor-key           {:private-key "/etc/behave/keys/behave-visitor.pem"
+                                      :public-key  "/etc/behave/keys/behave-visitor.pub.pem"
+                                      :key-id      "behave-visitor-1"}
+              ;; Defaults, shown for reference:
+              :max-db-mb             50    ; per-visitor database cap (413 past it)
+              :ttl-hours             24    ; a database lives this long after its last write
+              :sweep-minutes         60    ; how often expired databases are deleted
+              :max-open              200   ; open databases kept in the cache
+              :idle-minutes          10    ; close a cached database after this long idle
+              :new-visitors-per-hour 100   ; new visitors per client address (429 past it)
+              :min-free-mb           1024  ; no new databases below this free space (503)
+              ;; Proxies whose X-Forwarded-For is believed for the per-address limit.
+              ;; Behind nginx, list the address it connects from and set
+              ;;   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              :trusted-proxies       ["127.0.0.1"]}
+ ;; VMS sync with the CMS, as for any Behave server.
+ :vms        {:url             "https://cms.example.org"
+              :key-path        "/etc/behave/keys/behave.pem"
+              :key-id          "behave-server-1"
+              :cms-public-keys {"cms-1" "/etc/behave/keys/cms.pub.pem"}}}

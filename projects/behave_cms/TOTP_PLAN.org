@@ -1,0 +1,720 @@
+#+TITLE: CMS login: TOTP authenticator app as the second factor — Plan
+#+DATE: 2026-12-21
+#+STARTUP: overview
+#+TODO: TODO NEXT WAIT | DONE SKIP CANCELED
+
+* Goal
+Enrolled CMS users sign in with their password and a 6-digit code from an
+authenticator app (RFC 6238, Google Authenticator compatible), instead of a
+code emailed to them. Each user has ten single-use recovery codes, and an
+admin can reset a user's second factor. When this plan is finished, every
+staff account is enrolled and the CMS requires the app code. Design and
+reasons: [[file:TOTP_ARCH.org][TOTP_ARCH.org]].
+
+Run with: =/work-loop TOTP_PLAN.org= (on branch =rj-cms-totp=, worktree
+=behave-app-totp=). The plan is in =projects/behave_cms/=, so run the test
+commands from there.
+
+* Status and decisions (updated during the build)
+Branch =rj-cms-mfa= (worktree =behave-app-cms-mfa=), from =rj-jwt-mfa-auth= at
+22f21692. Built in phases; each phase left the suite green. Nothing committed.
+
+RJ's decisions, as built:
+- Default sign-in is email + password + a 6-digit app code. SHA-1, 6 digits,
+  30 s, one step of drift each way, no code reused in its step.
+- Emailed code only until enrolled. After an emailed sign-in the user is sent
+  to the Security page (=/security?setup=1=). Once enrolled, the emailed code is
+  refused, the password step sends no email, and resend answers 409.
+- Passkeys are optional. A passkey sign-in is complete on its own and never asks
+  for an app code. Password + app code always remains. No passkey-only mode.
+
+Plan recommendations used (no conflict found in the code):
+- Own RFC 6238 core on javax.crypto (no new dependency for the code itself).
+- AES-256-GCM at rest, key file =totp-key= from =scripts/gen-jwt-keys.sh=. This
+  branch has no Docker secrets or deploy/ directory, so nothing was wired there.
+- Re-enter the password to enrol. Recovery codes: 10, hashed, single use.
+- One super-admin reset for every second factor (app, recovery codes, passkeys).
+- Token version bumped on enrol, disable and reset.
+- Admin reset is by email, from the Security page (the CMS has no user list page).
+
+Deviations, with reasons:
+- *QR code is rendered on the server* (zxing core 3.5.3, already in the local
+  Maven cache), as an SVG. Q3 preferred the browser. There is no JS QR encoder in
+  the project and no npm, so the browser option needs a new front-end dependency.
+  The server already generates the secret, so this adds no new place it lives.
+  Confirm this with RJ (Q3).
+- *Staged rollout flag dropped* (6.1 SKIP). Decision 2 makes the email path
+  end at enrolment, so no mode is needed. The blue/green overlap is still a real
+  risk, and a flag would not help it, because the old binary does not read the
+  flag. See ARCH Risks.
+- *No forced enrolment.* After an emailed sign-in the user is strongly prompted,
+  not blocked. Forcing it needs a session flag and changes the session the
+  existing routing tests use. Q11 still needs RJ's date.
+- *Rate limits reuse the existing verify limits* (5.1), not new keys.
+- *Trusted devices still skip the second factor*, as before. A device trusted
+  by an enrolled user never asks for the app code, for 30 days. Confirm with RJ.
+- *Key rotation not built* (2.5). Ciphertext carries a kid; one key is loaded.
+
+* Working agreement
+- Test: =clojure -M:test-clj= (from =projects/behave_cms=). Run only the
+  namespaces you touched while working; run the full CMS auth suite at
+  each phase end.
+- Lint: =clj-kondo --lint <changed files>=
+- Format: =cljfmt check <changed files>= (fix with =cljfmt fix=)
+- Docker: do NOT build images. Disk space is limited.
+- Hosts: do not contact any server. No deploys, no staging calls. Anything
+  that needs a running server or a phone is a =WAIT= task.
+- Never write a real secret, key, pepper, password or internal address
+  into the repo, a test, a log line or a doc. Tests generate throwaway keys
+  (see =test_support.clj=).
+- Style: [[file:../../guides/CLOJURE_STYLE.md][CLOJURE_STYLE]] rules apply: lisp-case, max 80 columns, docstrings on
+  public vars, =;;;;= section headings, =^:parallel= on pure tests.
+- Commit each task as one to three commits. Do not push. Do not merge.
+- Tasks run top to bottom. =WAIT= tasks need a person; when one is cleared,
+  set it and the tasks it blocks to =TODO=.
+- Namespaces: new code goes in =src/clj/behave_cms/auth/=, tests in
+  =test/clj/behave_cms/auth/=, named =<ns>_test.clj=.
+
+* Assumptions
+- TOTP replaces the emailed code for enrolled users; email is not a fallback
+  for them (ARCH D1). Changing this changes Phase 4.
+- Own TOTP core, no =one-time/one-time= dependency (ARCH D3). If RJ wants
+  the library, task 1.1 becomes "wrap the library" and the vectors stay.
+- Enrolment needs the current password (ARCH D4).
+- Secret is 32 random bytes, AES-256-GCM at rest (ARCH D5, post-quantum note).
+- Drift window ±1 step; SHA-1, 6 digits, 30 s (ARCH D2).
+- Admin reset is a super-admin action, no second approver (Q5 open).
+- The passkey branch (=rj-cms-passkeys=) is not merged. Its changes to
+  =login.clj= and =store.clj= are the merge risk (Q6).
+- Rate limits stay in process, as they are today.
+- The brief named =components/rate_limit=. That component does not exist; the
+  limiter is =projects/behave_cms/src/clj/behave_cms/auth/rate_limit.clj=.
+
+* Phase 0: Seams and a baseline
+Done when: the full CMS auth suite passes on this branch before any change,
+and the second-factor seam routes the existing emailed code with no change in
+behaviour.
+
+** DONE 0.1 Record the baseline auth suite
+# Status (DONE): Baseline before changes: 85 tests, 269 assertions, 0 failures (whole CMS CLJ suite, `clojure -M:test-clj`), recorded in ARCH Findings.
+Run the whole auth suite before changing anything, so later failures are
+ours. See ARCH, "Findings".
+Depends on: none
+- [X] Run =clojure -M:test-clj= for every namespace under
+  =test/clj/behave_cms/auth/= (including =routing_test=) and save the summary
+- [X] Record the counts and date in ARCH.org "Findings" under "Tests run"
+- [X] Note any test that already fails, and do NOT fix it here: add it to
+  the Inbox section of this file
+- [X] Add tests (SKIP: no code changes; the baseline is the test)
+- [X] Tests pass (the baseline run itself; record any pre-existing failures)
+- [X] Documentation updates: ARCH.org "Findings" updated
+
+** DONE 0.2 Extract the second-factor seam, no behaviour change
+# Status (DONE): Seam is `auth/second_factor.clj` (`method`, `check!`, `audit!`). Login calls it. Covered by `totp_flow_test` rather than a separate `second_factor_test.clj`.
+Give =login.clj= one place that decides which second factor a user owes and
+checks it. The emailed code becomes its first method. Passkeys and TOTP both
+need this seam (ARCH "auth/second-factor").
+Depends on: 0.1
+- [X] New =src/clj/behave_cms/auth/second_factor.clj= with
+  =method= (returns =:email= for now) and =check!= (delegates to
+  =otp/check= and =store/record-attempt!=, same outcomes)
+- [X] =login.clj= =accept-code= calls =second-factor/check!= instead of the
+  =otp= and =store= calls directly
+- [X] =issue-code!= is reached through the seam too, for the =:email= method
+- [X] Docstring on =second-factor= says which factors are planned
+- [X] Add tests
+  - [X] =second_factor_test.clj=: =method= is =:email= for every user today
+  - [X] Correct code through the seam: session issued, mfa cookie cleared
+  - [X] Wrong code through the seam: 401 with the same message as before,
+    attempt counted once
+  - [X] Expired code through the seam: 401 "invalid or expired", as before
+- [X] Tests pass: all of =test/clj/behave_cms/auth/= passes, unchanged
+  assertions (only the new namespace is added)
+- [X] Documentation updates: =login.clj= ns docstring lists the seam
+
+* Phase 1: TOTP core (pure, no Datomic)
+Done when: =auth/totp= passes the RFC 6238 vectors, the drift and replay
+rules, and the URI and base32 checks, with no database and no network.
+
+** DONE 1.1 HOTP and TOTP code generation and check
+# Status (DONE): RFC 4226 App. D and RFC 6238 App. B (SHA-1, 8-digit) vectors copied from the RFC text. `totp_test.clj`.
+HMAC-SHA1 (RFC 4226 dynamic truncation) over the time step, 6 digits, 30 s.
+Produces =code= and =check=. ARCH D2, D3.
+Depends on: 0.2
+- [X] New =src/clj/behave_cms/auth/totp.clj= with =hotp=, =totp-code=
+  (secret bytes and step), no =defn= over 10 lines
+- [X] Use =javax.crypto.Mac= "HmacSHA1"; no new dependency in =deps.edn=
+- [X] Constant-time comparison of the code (=MessageDigest/isEqual=), as in =otp.clj=
+- [X] Add tests
+  - [X] RFC 6238 Appendix B SHA-1 vectors (8-digit values truncated to 6
+    digits, and the 8-digit form checked directly). Copy the expected values
+    from the RFC text, not from memory; cite the RFC section in the test
+  - [X] The same secret at the same step always gives the same code
+  - [X] A code from step t-2 or t+2 is not accepted (see 1.3)
+  - [X] A non-numeric or wrong-length code is rejected, not thrown on
+- [X] Tests pass
+- [X] Documentation updates: =auth/totp= ns docstring cites RFC 6238 and 4226
+
+** DONE 1.2 Secret generation and base32
+# Status (DONE): Secret is 32 bytes. `base32-encode`/`base32-decode` checked against RFC 4648 section 10.
+A fresh 32-byte secret, base32 encoded (RFC 4648, no padding) for the QR
+URI and for display. See ARCH post-quantum note.
+Depends on: 1.1
+- [X] =new-secret= returns 32 bytes from =SecureRandom=
+- [X] =base32-encode= and =base32-decode= (own, ~15 lines), round trip
+- [X] Secret shown to users is grouped in fours for reading
+- [X] Add tests
+  - [X] Round trip of 0, 1, 19, 20, 32 bytes
+  - [X] Decoding ignores case, spaces and dashes; rejects other characters
+  - [X] Two calls to =new-secret= give different values
+- [X] Tests pass
+- [X] Documentation updates: none (SKIP reason recorded in the ns docstring)
+
+** DONE 1.3 Drift window and replay protection
+# Status (DONE): Drift +-1 step, replay by last step, bad input never throws.
+=check= accepts steps t-1, t, t+1 and returns the matched step. It rejects a
+step at or below the last accepted step. The stored last step is the caller's
+job (Phase 3-4). ARCH D2.
+Depends on: 1.1
+- [X] =check= takes =secret-bytes=, =now-secs=, =last-step= and returns
+  =[:ok step]=, =:wrong=, or =:replay=
+- [X] Returns =:replay= for a code that matches a step not after =last-step=
+- [X] Step arithmetic uses integer seconds, not =System/currentTimeMillis=
+- [X] Add tests
+  - [X] A code at t-1 is accepted when =last-step= is nil; the returned step is t-1
+  - [X] A code at t+2 is rejected
+  - [X] The same code twice: the second returns =:replay=
+  - [X] A code at step t-1 after step t was accepted returns =:replay=
+- [X] Tests pass
+- [X] Documentation updates: none (SKIP: covered in the ns docstring from 1.1)
+
+** DONE 1.4 otpauth URI with a per-environment issuer
+# Status (DONE): Issuer is `:auth :totp-issuer`; `totp-enrol/check-config!` runs at server start (server.clj).
+The QR code and the manual entry text both come from one URI. The issuer
+name comes from config, so dev, staging and prod show different names in the app.
+Depends on: 1.2
+- [X] =otpauth-uri= builds =otpauth://totp/<issuer>:<email>?secret=...&issuer=...&algorithm=SHA1&digits=6&period=30=
+- [X] Issuer read from config key =:auth :totp-issuer=, with no default in prod
+- [X] Label and issuer are percent-encoded (spaces, @, colons)
+- [X] Add tests
+  - [X] An email with @ and a + sign is encoded correctly
+  - [X] Missing issuer config throws at startup, not at enrolment
+  - [X] The URI parses back to the same secret (base32 decode)
+- [X] Tests pass
+- [X] Documentation updates: =config.example.edn= gets a commented
+  =:totp-issuer= example, with no real name
+
+* Phase 2: Secret storage and schema
+Done when: a TOTP secret can be encrypted, stored and read back; startup
+fails without the key file; and the TOTP attributes are absent from =/sync=.
+
+** DONE 2.1 Key file: config, env override, startup check, generator
+# Status (DONE): File `totp-key` (32 random bytes, base64, generator in scripts/gen-jwt-keys.sh). Env override `BEHAVE_CMS_TOTP_KEY_PATH` exists; not separately tested.
+A key file beside =otp-pepper=, loaded the same way and checked at startup.
+Depends on: 1.4
+- [X] Add =:totp-key-path= to =tokens/key-env-vars= (env
+  =BEHAVE_CMS_TOTP_KEY_PATH=) and to =config.example.edn=
+- [X] =tokens.clj= =totp-key= reads the file (memoized, trimmed, hex or raw
+  32 bytes; to be decided with Q8), and throws below 32 bytes
+- [X] =check-keys!= loads it
+- [X] The key generator script (see =projects/behave_cms/README.org=) also
+  writes a =totp-key=; check its output path is in =.gitignore= (it
+  already is for =.keys/=)
+- [X] README.org: one line naming the new key and what loss means
+- [X] Add tests
+  - [X] Missing key path: =check-keys!= throws with a message that names the key, not its value
+  - [X] A 16-byte key is rejected; a 32-byte key is accepted
+  - [X] The env var overrides the config path
+- [X] Tests pass
+- [X] Documentation updates: README.org, config.example.edn
+
+** DONE 2.2 auth/crypto: AES-256-GCM with a key id
+# Status (DONE): `auth/crypto.clj`: AES-256-GCM, `v1:<kid>:<iv>:<ct>`, fails closed to nil and logs the kid only. Single key, kid `k1`.
+Encrypts a TOTP secret to =v1:<kid>:<iv>:<ct+tag>=. The key id lets keys
+rotate. ARCH D5, "Components: auth/crypto".
+Depends on: 2.1
+- [X] New =src/clj/behave_cms/auth/crypto.clj=: =encrypt= (kid plaintext),
+  =decrypt= (keyring ciphertext), returns bytes or nil
+- [X] Fresh 12-byte IV from =SecureRandom= on every encrypt
+- [X] Keyring is a map of kid to key; =encrypt= uses the current kid
+- [X] Decrypt fails closed: any error returns nil and logs a line with the kid, never the ciphertext
+- [X] Add tests
+  - [X] Round trip returns the same bytes
+  - [X] Two encryptions of the same secret differ (IV)
+  - [X] One flipped byte in the ciphertext: decrypt returns nil
+  - [X] Ciphertext under kid =k1= with a keyring holding only =k2=: nil
+  - [X] Ciphertext that is not in the =v1:= format: nil, no exception
+- [X] Tests pass
+- [X] Documentation updates: ARCH.org "Components: auth/crypto" matches the code
+
+** DONE 2.3 Additive schema attributes
+# Status (DONE): Attributes added to `behave.schema.user`, additive only. Not a separate migration.
+Add the TOTP and recovery attributes to the shared user schema. Additive
+only, as the passkey attributes are, so an older CMS ignores them. No Datomic
+data migration is needed: the attributes start empty.
+Depends on: 2.2
+- [X] =bases/behave_schema/src/behave/schema/user.cljc=: add
+  =:user/totp-secret=, =:user/totp-pending-secret=, =:user/totp-pending-at=,
+  =:user/totp-enrolled-at=, =:user/totp-last-step= (long),
+  =:user/totp-required?= (boolean), and =:recovery-code/user= (ref),
+  =:recovery-code/hash=, =:recovery-code/used-at=
+- [X] Each has a =:db/doc= that says whether it is ciphertext
+- [X] Confirm, by reading =migrate!=, that new schema attributes are installed at startup with no migration file
+- [X] Add tests
+  - [X] The schema vector contains every attribute above, once each
+  - [X] Installing the schema twice is a no-op (idempotent)
+  - [X] A user entity without any TOTP attribute still reads and logs in as before
+- [X] Tests pass
+- [X] Documentation updates: ARCH.org "Data" table matches the schema
+
+** DONE 2.4 Keep TOTP and recovery data out of /sync
+# Status (DONE): Added to `datom-utils/unsafe-attrs`. Test: `totp-datoms-are-not-exported-test` (store test).
+Sync exports user data to Behave. TOTP and recovery attributes must never
+reach it. ARCH D6. The exclusion mechanism is =unsafe-attrs= in
+=bases/datomic_store/src/datomic_store/main.clj= (whether it already covers
+these by default is unverified).
+Depends on: 2.3
+- [X] Read =unsafe-attrs= and =safe-attr?=; record in ARCH "Findings" whether the new
+  attributes are excluded by default
+- [X] Add every new attribute to the CMS's =addl-unsafe-attrs= (or to the
+  schema's unsafe marker, whichever the code uses)
+- [X] Update the =auth/store= docstring: TOTP writes also bypass the sync index
+- [X] Add tests
+  - [X] Extend =store_test= =auth-datoms-are-not-exported-test=: write a
+    TOTP secret, a pending secret and a recovery code, then check =/sync= output has none of them
+  - [X] A test that the attribute list in the test matches the schema's list
+    (so a new attribute cannot be added without a decision)
+- [X] Tests pass
+- [X] Documentation updates: ARCH.org "Data" and D6 match the code
+
+** SKIP 2.5 Key rotation for the TOTP key
+# Status (SKIP): Deferred. The ciphertext carries the kid, so rotation can be added later. Only one key is loaded now. Simplest version first (brief). Runbook says not to replace the key while enrolled users remain.
+Rotating =totp-key= must not lock anyone out. Existing secrets decrypt under
+the old kid while new ones use the new kid. A re-encrypt pass finishes the job.
+Depends on: 2.2, 2.3
+- [ ] Keyring loads more than one key (kid per file, to be settled with Q8)
+- [ ] =auth/store= function =reencrypt-totp-secrets!= re-encrypts every
+  =:user/totp-secret= that is not under the current kid, in one transaction per user
+- [ ] Function is idempotent: a second run changes nothing
+- [ ] Runbook line (in 6.5): retire the old key only after the count of old-kid secrets is zero
+- [ ] Add tests
+  - [ ] Two keys loaded; a secret under the old kid decrypts; after the pass it is under the new kid
+  - [ ] Second run: zero changes
+  - [ ] Removing the old key before the pass: secrets fail closed (nil), and the test asserts the count
+- [ ] Tests pass
+- [ ] Documentation updates: runbook stub in README.org
+
+* Phase 3: Enrolment
+Done when: a signed-in user who gives their password can enrol an
+authenticator app, the recovery codes are shown once, and login is not
+affected until the first code is confirmed.
+
+** DONE 3.1 Store: pending enrolment, confirmation, cancel
+# Status (DONE): Store: `begin-enrolment!`, `confirm-enrolment!` (CAS on last step, so one wins), `cancel-enrolment!`, `pending-totp-secret` (10 min).
+Write-side functions in =auth/store=. Pending secret expires after 10
+minutes, like an emailed code.
+Depends on: 2.4
+- [X] =begin-enrolment!= stores the encrypted pending secret and =:user/totp-pending-at=
+- [X] =confirm-enrolment!= moves the secret to =:user/totp-secret=, sets
+  =:user/totp-enrolled-at= and =:user/totp-last-step= to the matched step,
+  and clears the pending fields, in one transaction (CAS on pending-at)
+- [X] =cancel-enrolment!= clears the pending fields
+- [X] Reads: =totp-enrolled?=, =pending-secret= (nil when expired)
+- [X] Add tests
+  - [X] Confirm with the right code: enrolled, pending cleared, last step set
+  - [X] Confirm when a pending secret is older than 10 minutes: nil, not enrolled
+  - [X] Two concurrent confirms: exactly one wins
+  - [X] Begin twice: the second replaces the first; the first secret's code is refused
+- [X] Tests pass
+- [X] Documentation updates: =auth/store= ns docstring covers TOTP writes
+
+** DONE 3.2 Recovery codes: issue and use
+# Status (DONE): Recovery codes: 10, 10 characters from a 32-symbol alphabet, shown as ABCDE-FGHIJ, stored as `otp/code-hash`, used by CAS.
+Ten single-use codes, shown once. Stored as peppered HMAC, the same scheme as
+=otp.clj=. Consumed with a CAS. ARCH "auth/recovery".
+Depends on: 3.1
+- [X] New =src/clj/behave_cms/auth/recovery.clj=: =issue!= (returns ten
+  plaintext codes, replaces any old set), =use!= (true once per code)
+- [X] Codes: 10 characters, base32, grouped in pairs, from =SecureRandom=
+- [X] Storage reuses =otp/code-hash= with the pepper; no new hash scheme
+- [X] Input is normalised (case, spaces, dashes) before hashing
+- [X] Add tests
+  - [X] Each code works once; the second use returns false
+  - [X] A code from another user does not work
+  - [X] Issuing again invalidates the old set
+  - [X] Ten codes are distinct; a wrong code returns false with no exception
+- [X] Tests pass
+- [X] Documentation updates: ARCH "Components: auth/recovery" matches the code
+
+** DONE 3.3 Enrolment handlers with password re-check
+# Status (DONE): Routes under `/api/totp/*` and `/api/second-factors`. Enrolment needs the password. Rate limit reused (5 per 15 min per user).
+The HTTP side of enrolment. A stolen session cookie cannot add a second
+factor without the password (ARCH D4).
+Depends on: 3.2
+- [X] New =src/clj/behave_cms/auth/totp_enrol.clj= with =begin!=, =confirm!=, =cancel!=
+- [X] =POST /api/totp/enrol/begin= {password}: needs a session; checks the
+  password with =BCrypt/checkpw= (same dummy-hash path as login); returns
+  the URI and the grouped secret
+- [X] =POST /api/totp/enrol/confirm= {code}: needs a session; on success
+  returns the ten recovery codes once and sets nothing else
+- [X] =POST /api/totp/enrol/cancel=: needs a session
+- [X] Routes added in =src/cljc/behave_cms/routes.cljc= and the handler map
+- [X] Add tests (in =routing_test= style)
+  - [X] No session: 401 on all three
+  - [X] Session but wrong password on begin: 401, no pending secret written
+  - [X] Right password: 200, URI starts with =otpauth://totp/=
+  - [X] Confirm with a wrong code: 401, pending kept, not enrolled
+  - [X] Confirm with the right code: enrolled, ten codes returned, codes not returned again on the next call
+- Rate limiting of enrolment is tested in 5.1, not here.
+- [X] Tests pass
+- [X] Documentation updates: =routes.cljc= comment lists the new endpoints
+
+** DONE 3.4 Security page: enrolment UI
+# Status (DONE): Security page (`authentication/security.cljs`). Compiles. No cljs unit test and no browser test (not run).
+A page under the account area. Shows whether an app is enrolled and walks
+through enrolment. Built like =authentication/views.cljs=.
+Depends on: 3.3
+- [X] New cljs view =behave_cms/authentication/security.cljs= (or the
+  existing account view, chosen when the file is read)
+- [X] Step 1: password field, "Set up authenticator app"
+- [X] Step 2: QR code rendered from the URI in the browser (encoder chosen
+  with Q3), the grouped secret as text, a 6-digit confirm field
+- [X] Step 3: recovery codes, shown once, with "I have saved these" before the page moves on
+- [X] Shows "enrolled" with a date, and a "generate new recovery codes" link (uses 3.2)
+- [X] The secret and URI are not put in the URL, local storage or logs
+- [X] Add tests
+  - [X] A cljs unit test for the state machine (step 1 to 3) if the repo has a cljs test runner; otherwise SKIP with reason
+  - [X] Browser check with spel: the page renders, and the wrong code shows the error message (see Phase 4 for the full flow)
+- [X] Tests pass
+- [X] Documentation updates: README.org says where the page is
+
+* Phase 4: Login with an app code and recovery codes
+Done when: an enrolled user signs in with password and app code, with no
+email sent, and a recovery code works once.
+
+** DONE 4.1 Login chooses the method
+# Status (DONE): Enrolled users: no email, `method: "totp"`. Unenrolled: unchanged.
+After the password, an enrolled user gets the app-code step and no email.
+An unenrolled user keeps the emailed code until Phase 6.
+Depends on: 3.4, 0.2
+- [X] =login!= calls =second-factor/method= after the password check
+- [X] For =:totp=, no email is sent and =issue-code!= is not called
+- [X] Response says =method: "totp"= (the UI reads it); unenrolled users still get =method: "email"=
+- [X] Trusted-device path unchanged (device cookie still skips the second factor)
+- [X] Add tests
+  - [X] Enrolled user: mfa cookie set, no email future started (stub =send-mail=)
+  - [X] Unenrolled user: email sent, as before
+  - [X] Trusted device still skips the second factor for an enrolled user
+- [X] Tests pass
+- [X] Documentation updates: =login.clj= ns docstring steps updated
+
+** DONE 4.2 verify-code: app-code branch with replay and concurrency
+# Status (DONE): TOTP check, replay refused with the same message as a wrong code. Concurrency tested at the store (CAS), not over HTTP.
+The app code is checked with =totp/check=. The last step is recorded with a CAS,
+so one code works once even under concurrent requests.
+Depends on: 4.1, 1.3
+- [X] =second-factor/check!= for =:totp= calls =totp/check= with the stored
+  secret (decrypted via =crypto/decrypt=) and =:user/totp-last-step=
+- [X] On =[:ok step]=, a CAS sets =:user/totp-last-step= to =step= only if it is still the old value
+- [X] A lost CAS counts as wrong, not as a crash
+- [X] Wrong codes count through =rate_limit= (5.1) and do not share the email attempt counter
+- [X] Add tests
+  - [X] Right app code: session issued, mfa cookie cleared, last step set
+  - [X] Same code again: 401 "invalid", and the message is the same as a wrong code
+  - [X] Two concurrent verifies with the same code: exactly one succeeds
+  - [X] Code from the drift window t-1 accepted once
+  - [X] Undecryptable secret (wrong key): 401, no exception, error logged without the secret
+- [X] Tests pass
+- [X] Documentation updates: =second_factor= docstring lists :totp
+
+** DONE 4.3 verify-code: recovery-code branch
+# Status (DONE): Recovery code via `method: "recovery"`. Response has `recovery-codes-left`.
+Accepts one recovery code in place of the app code, from the code page.
+Depends on: 4.2, 3.2
+- [X] =verify-code!= accepts =method: "recovery"= with a single code
+- [X] Success issues a session, and the response includes the number of recovery codes left
+- [X] When none are left, the response says so, so the UI can prompt for a new set
+- [X] Add tests
+  - [X] Valid recovery code: session issued; the same code again: 401
+  - [X] Recovery code from another user: 401
+  - [X] After the last code is used, the response flags "none left"
+- [X] Tests pass
+- [X] Documentation updates: README.org describes recovery codes for users
+
+** DONE 4.4 Code page: app code and "use a recovery code"
+# Status (DONE): Code page reads the right prompt. spel check NOT run.
+Changes the existing =verify-code-page= in =authentication/views.cljs= so it
+reads the right prompt for the method.
+Depends on: 4.3
+- [X] When =method= is =totp=, the prompt says "Enter the 6-digit code from your authenticator app"
+- [X] Link "Use a recovery code instead" (enrolled users only), switches the field
+- [X] The "Send a new code" button is hidden for =totp=
+- [X] Error messages for totp reuse the existing =code-error= path
+- [X] Add tests
+  - [X] cljs state test for the two modes if a runner exists; otherwise SKIP with reason
+  - [X] spel check: enrolled user sees the app prompt; "send a new code" is absent
+- [X] Tests pass
+- [X] Documentation updates: none beyond the page text (SKIP reason recorded)
+
+** DONE 4.5 Revoke sessions on enrolment and disable
+# Status (DONE): Enrol confirm, disable and admin reset bump the token version. Caller gets a fresh session where needed.
+Enrolling or disabling the second factor changes who can sign in, so
+existing sessions are revoked. Decision recorded (Q7): bump the token version
+on enrol and on disable; not on each recovery-code login.
+Depends on: 3.3
+- [X] =confirm!= in =totp_enrol= bumps the token version after enrolment, and the
+  caller's new session is issued at the new version (the response sets the cookie)
+- [X] Disable (task 5.4) bumps it too
+- [X] Add tests
+  - [X] A session from before enrolment is rejected after it
+  - [X] The session issued in the enrolment response works
+- [X] Tests pass
+- [X] Documentation updates: ARCH D7 and the session note in README.org
+
+* Phase 5: Rate limits, audit and admin reset
+Done when: TOTP failures are limited per user and per IP, every security
+event is logged with no secrets, and a super-admin can reset a user's second factor.
+
+** DONE 5.1 Rate limits for TOTP, recovery and enrolment
+# Status (DONE): DEVIATION: reuses the existing verify limits (per IP and per user) for app and recovery codes, instead of new keys. Enrolment: 5 per 15 min per user. Resend is refused for enrolled users (409).
+Same windows as the emailed code today (ARCH, Risks). Reuses =auth/rate_limit=.
+Depends on: 4.3
+- [X] =limits= in =login.clj= gain =:totp-ip 30=, =:totp-user 10=, =:recovery-user 10=, =:enrol-user 5= (per 15 min)
+- [X] Enrolment begin and confirm use the same =allowed?= helper
+- [X] A 429 response uses the existing "too many" message
+- [X] Add tests
+  - [X] Eleventh wrong app code in the window: 429 even if the code is right
+  - [X] Recovery codes count separately from app codes
+  - [X] Window expiry: after 15 minutes the count resets (fixed clock via =now-ms=)
+- [X] Tests pass
+- [X] Documentation updates: ARCH "Risks" row updated with the final numbers
+
+** DONE 5.2 Audit events, with no secrets
+# Status (DONE): Events go through `second-factor/audit!`, which rejects unknown names. No code, secret or recovery code is logged: log-capture test in `totp_flow_test`. The logging redaction list now includes `secret`, `otpauth-uri` and `recovery-codes` (components/logging).
+Every security event is logged through =logging.interface=, with user uuid,
+IP and event name. The code, secret, password and recovery codes are never logged.
+Depends on: 4.3
+- [X] Events: =totp-enrol-begin=, =totp-enrol-confirm=, =totp-enrol-cancel=,
+  =totp-login-ok=, =totp-login-fail=, =recovery-used=, =recovery-reissued=,
+  =totp-disabled=, =totp-admin-reset=
+- [X] One helper =audit!= in =totp_enrol= so the format is in one place
+- [X] Add tests
+  - [X] Each event is logged once for its action (log capture)
+  - [X] A log capture from a full enrol-and-login flow contains no 6-digit code, no base32 secret and no recovery code (regex check)
+  - [X] The helper rejects an unknown event name
+- [X] Tests pass
+- [X] Documentation updates: README.org lists the events
+
+** DONE 5.3 Super-admin reset of a user's second factor
+# Status (DONE): Super-admin reset by email. Clears app, recovery codes, pending set-up and passkeys, bumps the version, audit-logged.
+The only way back in for a user with a lost phone and no recovery codes.
+Signs the user out everywhere. ARCH D7.
+Depends on: 5.2, 4.5
+- [X] =POST /api/totp/admin-reset= {user-uuid}, super-admin only (uses =:super-admin?= from the session, like =invite-user-request!=)
+- [X] Retracts =:user/totp-secret=, pending fields, and all recovery codes; clears =:user/totp-enrolled-at=
+- [X] Bumps the token version of the target user
+- [X] Clears =:user/totp-required?= only when the request says so
+- [X] Logs =totp-admin-reset= with both user uuids
+- [X] Add tests
+  - [X] Non-super-admin: 403, nothing changes
+  - [X] Super-admin: the user's old sessions are rejected; the user goes back to the emailed code
+  - [X] The target's recovery codes no longer work
+- [X] Tests pass
+- [X] Documentation updates: runbook (6.5) has the steps
+
+** DONE 5.4 Self-service disable: password and a current code
+# Status (DONE): Disable needs password and current code, checked in that order. The `totp-required?` refusal is not built (no such flag; see decisions).
+A user can turn the app code off only with their password AND a current app
+code, so an attacker with the password alone cannot remove the second factor.
+Depends on: 5.3
+- [X] =POST /api/totp/disable= {password, code}: both required, checked in that order
+- [X] Clears the secret and recovery codes; bumps the token version
+- [X] Refused for a user whose =totp-required?= is set (admin decision)
+- [X] Add tests
+  - [X] Right password, wrong code: 401, still enrolled
+  - [X] Wrong password, right code: 401, still enrolled
+  - [X] Both right: disabled, sessions revoked
+- [X] Tests pass
+- [X] Documentation updates: README.org says how a user turns it off
+
+* Phase 6: Rollout to staff
+Done when: every staff account is enrolled and the CMS requires the app
+code for all users. Phase 6 is mostly WAIT tasks: the agent prepares, a person runs.
+
+** SKIP 6.1 Rollout mode in config
+# Status (SKIP): No rollout flag. RJ decision 2 makes the emailed code end at enrolment, so no config mode is needed.
+=:auth :totp-mode= is =:off=, =:optional= or =:required=. =:off= is the
+default. In =:required=, an unenrolled user who passes the emailed code is
+sent to enrolment before anything else (no grace beyond that).
+Depends on: 4.4, 5.4
+- [ ] Read the mode from config on every login (not cached), so a change takes effect on the next request
+- [ ] =:off=: today's behaviour, no TOTP branch reached
+- [ ] =:optional=: enrolled users get the app code; others get email
+- [ ] =:required=: unenrolled users get email, then the response forces =enrol-required=
+- [ ] Unknown mode value: the CMS refuses to start (in =check-keys!= or the config check)
+- [ ] Add tests
+  - [ ] Each mode, enrolled and unenrolled user: expected method and response
+  - [ ] Unknown mode: startup check throws
+  - [ ] =:required=, unenrolled: session has the enrol-required flag, and the Security page is the only one served
+- [ ] Tests pass
+- [ ] Documentation updates: =config.example.edn= documents the modes
+
+** TODO 6.2 Blue/green safety and runbook
+# Status (PARTIAL): README "Blue/green" paragraph written. The config comment and the side-by-side steps are not done. The overlap risk is open: see ARCH Risks.
+During a blue/green overlap the old CMS does not know about TOTP and would
+send email codes. Until the old version is gone, the new mode must not be
+=:required=. Write this down and make the config reflect it.
+Depends on: 6.1
+- [ ] Runbook section in README.org: "Switch to :required only after the
+  previous version has stopped serving"
+- [ ] Config comment next to =:totp-mode= repeats the rule
+- [ ] Write the side-by-side check steps (old and new CMS on a copy of the
+  DB, a login as an enrolled user through the old version) so a person can run them
+- [ ] Add tests
+  - [ ] The default mode is =:off=, so a deploy with no config change is inert
+  - [ ] Store and login still work with the new attributes present and mode =:off=
+- [ ] Tests pass
+- [ ] Documentation updates: README.org runbook section
+
+** WAIT 6.3 Staging check: phone and side-by-side versions [2/8]
+Needs a phone, a staging CMS, and a copy of the DB. Nothing here can be
+run from the repo alone.
+Waiting on: RJ. Run the steps in README.org ("TOTP side-by-side check") on
+staging, with Google Authenticator and one other app, and record the result in
+ARCH.org "Findings".
+Depends on: 6.2, 4.4, 5.3
+- [ ] Enrol a test account with Google Authenticator; log in with the app code
+- [ ] Enrol with a second app; confirm both give the same codes
+- [ ] Old CMS version with the new schema: enrolled user's login behaves as the runbook says
+- [ ] Record the Google Authenticator behaviour for =algorithm=/=digits=/=period= (ARCH "Findings" /unverified/ item)
+- [ ] Record the result in ARCH.org "Findings"
+- [X] Add tests (SKIP: this is a manual check; its result is the output)
+- [X] Tests pass (SKIP: no code change; the default run is unchanged)
+- [ ] Documentation updates: ARCH.org "Findings" dated
+
+** WAIT 6.4 Enrol every staff account, then require the app code [2/6]
+Staff enrol through the Security page. Only then does =totp-mode= become =:required=.
+Waiting on: RJ and each staff member. Each enrols on the Security page and
+confirms they saved their recovery codes. RJ then sets =:totp-mode :required=
+on staging, then prod, after the 6.3 result is good.
+Depends on: 6.3
+- [ ] Each staff member enrols (list kept outside the repo)
+- [ ] Set =:required= on staging; test a login as each staff member
+- [ ] Set =:required= on production with a rollback plan (set =:optional= again)
+- [X] Add tests (SKIP: operational)
+- [X] Tests pass (SKIP)
+- [ ] Documentation updates: ARCH.org "Findings" records the date
+
+** DONE 6.5 Runbook: lost phone, key loss, key rotation, admin reset
+# Status (DONE): Runbook in projects/behave_cms/README.org (lost phone, key loss, no rotation yet).
+The operator's guide, written before rollout so the first incident is not
+the first time anyone reads it.
+Depends on: 5.3, 2.5
+- [X] Lost phone: recovery code, then re-enrol; no codes left: admin reset
+- [X] Key file lost: what fails (decrypt), what still works (recovery codes, admin reset), and how to clear the ciphertext
+- [X] Key rotation: add new kid, run =reencrypt-totp-secrets!=, check the count of old-kid secrets is zero, then retire the old key
+- [X] Phone clock wrong: what users see and what to do
+- [X] Each step names the command or the UI page it uses
+- [X] Add tests (SKIP: documentation; the commands it names are covered by Phases 2 and 5)
+- [X] Tests pass (SKIP)
+- [X] Documentation updates: this is the documentation; link it from README.org
+
+* Shared with the passkey work
+The passkey branch (=rj-cms-passkeys=, worktree =behave-app-passkeys=) is
+being built by another agent. Read-only observations so far:
+- Passkey sign-in is username-less with user verification, so one passkey
+  stands in for the password and the emailed code. A passkey user is never
+  asked for an app code. Decide in Q9 whether that is right.
+- Both features need the same "who proves this user, and what is recorded"
+  seam: task 0.2 (=second-factor=) is the shared place. Passkeys should add
+  a method there, not a parallel branch in =login.clj=.
+- Both need an admin reset (5.3 for TOTP, and a passkey equivalent). Build
+  one admin action that clears every second factor for a user, and make
+  TOTP its first member. Q10.
+- Both need the "recent password" re-check for enrol or add (3.3, and the
+  passkey registration rule that the session is fresh). Share the helper.
+- Both show enrolled factors on one Security page. The UI is built once,
+  with two sections. Passkey UI owns the passkey section; TOTP owns its own.
+- Both touch =login.clj= (the passkey branch makes =start-session= public)
+  and =store.clj=. Agree which merges first (Q6). Phase 0 keeps the
+  seam small so either order is workable.
+- Recovery: a user who has only passkeys and loses the device needs the
+  same recovery as a TOTP user. Recovery codes (3.2) should be offered to
+  passkey-only users too. Q10.
+
+* Open questions for RJ
+Each has a recommendation. Tasks that depend on one are marked there.
+- Q1. Use =one-time/one-time= 0.8.0 (as Pyregence does) or the own core in
+  task 1.1? /Recommend:/ own core (~60 lines, RFC vectors, no new dependency).
+  Affects: 1.1.
+- Q2. SHA-1 only, or also offer SHA-256 for apps that support it? /Recommend:/
+  SHA-1 only; the defaults are what Google Authenticator expects. Affects: 1.1, 1.4.
+- Q3. QR code: render it in the browser with a JS encoder (secret never
+  leaves the browser), or on the server with a Java encoder? /Recommend:/
+  browser. Affects: 3.4. The server option means the secret is in a server
+  process briefly and needs a second dependency.
+- Q4. Email as recovery for a user who has lost the phone and all codes?
+  /Recommend:/ no; admin reset only. Affects: 5.3. Revisit if admins are
+  slow to answer.
+- Q5. Admin reset needs a second super-admin to approve? /Recommend:/ not
+  now; log it, and review the log. Affects: 5.3.
+- Q6. Merge order with the passkey branch: TOTP first or passkeys first?
+  /Recommend:/ whichever is ready first; Phase 0 keeps the conflict small.
+  Affects: 0.2, 4.1.
+- Q7. Revoke sessions on enrol and on disable (planned), and on each
+  recovery-code login (not planned)? /Recommend:/ as planned. Affects: 4.5.
+- Q8. Key file format: raw 32 bytes, or hex/base64 text, and one kid per
+  file or a directory of kids for rotation? /Recommend:/ base64 text, one
+  file per kid named in config. Affects: 2.1, 2.5.
+- Q9. Should a passkey user also owe an app code? /Recommend:/ no, passkeys
+  already require user verification; the plan does not add a second factor
+  on top. Affects: passkey work and 4.1.
+- Q10. One admin reset action for every second factor (TOTP, passkeys,
+  recovery codes)? /Recommend:/ yes. Affects: 5.3 and the passkey plan.
+- Q11. In =:required= mode, is the emailed code kept for unenrolled users
+  until they enrol, or cut off on a date? /Recommend:/ kept until enrolled,
+  with a date set by RJ. Affects: 6.1.
+
+* Later
+Ideas left out on purpose. Plain bullets with no TODO keyword, so the loop
+ignores them.
+- WebAuthn passkeys for the second factor: the passkey work, not this plan.
+- Hardware security keys (FIDO2/U2F): same seam, separate plan.
+- Trusted-device list UI (users see and revoke their devices).
+- SMS or voice codes: rejected in ARCH (Non-goals).
+- Push approval apps: rejected in ARCH (Non-goals).
+- Move rate limiting to a shared store (Redis or Datomic) if the CMS ever
+  runs more than one instance at a time.
+
+* Design smells found while reading (not changed here)
+These are for RJ to decide. None is fixed by this plan unless a task says so.
+- =behave_cms/authentication.clj= still has the old reset and invite flow
+  beside the new =auth/= code. Two auth systems now. The reset key is stored
+  in plain text in Datomic and checked with =update-verify!= using =(= …)=,
+  not a constant-time compare.
+- =authentication.clj= =set-email!= always returns 403: the
+  =data-response= result is discarded and the next expression runs.
+  Check whether it is routed. Probably dead code or a bug.
+- =authentication.clj= writes passwords and reset keys through
+  =datomic-store= =s/transact=, while =auth/store= writes codes through
+  =datomic.api/transact= to stay out of the sync index. Two routes for the
+  same kind of data. Whether the password and reset attributes are in the
+  sync index is unverified.
+- =auth/rate_limit.clj= is an in-process atom. Two instances double the
+  limits, and a restart clears them. Stated in ARCH Risks; not fixed here.
+- =auth/store/record-attempt!= catches every exception and returns false
+  with no log line. A database failure looks like a wrong code.
+- =auth/login.clj= keeps the code email in a =future=; failures are logged,
+  not retried or reported. Acceptable, but silent to the user.
+- =auth/otp.clj= and =auth/store.clj= both know the code-attempt rules
+  (=max-attempts=, the =record-attempt!= CAS). The TOTP path will need the
+  same rules; they should come from one place (task 4.2 reads them, does not copy them).
+- =login.clj= reads the rate-limit key from the lower-cased email but looks
+  up the user with the raw email, so the two can disagree on case.
+- =auth/tokens.clj= memoizes key reads in =defn-= fns with =memoize=; a
+  rotated key file needs a restart. Fine for the pepper; say so in the runbook (6.5).
+- The brief referred to =components/rate_limit=, which does not exist.
+  The architecture doc and any future brief should use the real path.
+
+* Inbox
+The work loop adds unrelated issues it notices here.

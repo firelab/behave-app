@@ -1,0 +1,24 @@
+;; Behave7 web app (behave.server) config, rendered by deploy/app/entrypoint.sh.
+;; Placeholders are filled from the container environment (NAME or NAME_FILE).
+{:database {:config {:store {:backend :file
+                             :path    "/var/lib/app/db.sqlite"}}}
+ :site     {:title       "${SITE_TITLE}"
+            :org-name    "FireLab"
+            :app-name    "Behave7"
+            :description "Wildfire Analysis toolkit."}
+ :server   {:http-port ${HTTP_PORT}
+            :mode      "prod"}
+ :logging  {:log-dir ""}
+ :client   {:jar-local? false}
+ ;; One database per visitor, in visitors/<id>.sqlite. The shared :database above is never opened.
+ :worksheets {:per-visitor?    true
+              :data-dir        "/var/lib/app/worksheets"
+              :visitor-key     {:private-key "/run/secrets/behave-visitor.pem"
+                                :public-key  "/run/secrets/behave-visitor.pub.pem"
+                                :key-id      "behave-visitor-1"}
+              ;; nginx, as a container sees it: an address on a Docker network.
+              :trusted-proxies ["172.16.0.0/12" "192.168.0.0/16"]}
+ :vms      {:url             "${VMS_URL}"
+            :key-path        "/run/secrets/behave.pem"
+            :key-id          "behave-server-1"
+            :cms-public-keys {"cms-1" "/run/secrets/cms.pub.pem"}}}

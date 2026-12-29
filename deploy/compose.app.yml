@@ -1,0 +1,38 @@
+# One colour (blue or green) of the apps on a VM. The VM's nginx sends traffic
+# to one colour at a time. Run it with scripts/blue-green.sh, which sets
+# COLOUR, the ports and IMAGE_TAG. Settings come from docker-compose.yml.
+name: behave-${COLOUR:?run scripts/blue-green.sh}
+
+services:
+  behave-cms:
+    extends: {file: docker-compose.yml, service: behave-cms}
+    build: !reset null
+    pull_policy: never
+    depends_on: !reset {}   # in compose.data.yml, already running
+    ports: ["127.0.0.1:${CMS_PORT:?}:8080"]
+
+  behave:
+    extends: {file: docker-compose.yml, service: behave}
+    build: !reset null
+    pull_policy: never
+    ports: ["127.0.0.1:${BEHAVE_PORT:?}:8080"]
+
+networks:
+  frontend: {}              # per colour, so each Behave and CMS find each other
+  backend: {name: behave-backend, external: true}
+
+# Shared by blue and green. Each visitor has their own database file, opened
+# only when they make a request, and nginx sends requests to one colour.
+volumes:
+  behave-data: {name: behave-app-data, external: true}
+  cms-data: {name: behave-cms-data, external: true}
+
+secrets:
+  cms.pem: {file: keys/cms.pem}
+  cms.pub.pem: {file: keys/cms.pub.pem}
+  behave.pem: {file: keys/behave.pem}
+  behave.pub.pem: {file: keys/behave.pub.pem}
+  behave-visitor.pem: {file: keys/behave-visitor.pem}
+  behave-visitor.pub.pem: {file: keys/behave-visitor.pub.pem}
+  otp-pepper: {file: keys/otp-pepper}
+  totp-key: {file: keys/totp-key}

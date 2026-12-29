@@ -1,5 +1,6 @@
 (ns behave.views
-  (:require [clojure.data.json  :as json]
+  (:require [behave.visitor.core :as visitor]
+            [clojure.data.json  :as json]
             [clojure.string     :as str]
             [clojure.edn        :as edn]
             [config.interface   :refer [get-config]]
@@ -140,6 +141,36 @@
          [:path {:d "M38 12.83l-2.83-2.83-11.17 11.17-11.17-11.17-2.83 2.83 11.17 11.17-11.17 11.17 2.83 2.83
                      11.17-11.17 11.17 11.17 2.83-2.83-11.17-11.17z"}]]]])))
 
+(defn- visitor-notice
+  "On the website (per-visitor mode), a small, dismissible note that
+  worksheets are kept for `:ttl-hours` and Save keeps a copy. Nothing on the
+  desktop."
+  []
+  (when-let [{:keys [ttl-hours]} (visitor/config)]
+    [:div#visitor-notice {:role  "note"
+                          :style {:background-color "rgba(8, 34, 51, 0.9)"
+                                  :border-radius    "4px"
+                                  :bottom           "8px"
+                                  :color            "#ffffff"
+                                  :font-size        "13px"
+                                  :left             "8px"
+                                  :max-width        "360px"
+                                  :padding          "6px 28px 6px 10px"
+                                  :position         "fixed"
+                                  :z-index          "9999"}}
+     (format "Worksheets on this site are kept for %d hours after your last change. Use Save to keep a copy."
+             ttl-hours)
+     [:button {:aria-label "Dismiss"
+               :style      {:background "transparent"
+                            :border     "none"
+                            :color      "#ffffff"
+                            :cursor     "pointer"
+                            :position   "absolute"
+                            :right      "6px"
+                            :top        "4px"}
+               :onClick    "document.getElementById('visitor-notice').style.display='none'"}
+      "\u00d7"]]))
+
 ;;; Public Fns
 
 (defn reset-vms-version!
@@ -201,6 +232,7 @@
                   (head-meta-css)
                   [:body
                    (when (not (:ws-uuid route-params)) (announcement-banner))
+                   (visitor-notice)
                    [:div#app]
                    (include-js "/js/behave-min.js")
                    (cljs-init init-params figwheel?)
