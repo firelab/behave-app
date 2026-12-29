@@ -201,6 +201,24 @@ dumps (=*.sql=, =*.dump=) and worksheets out of the build context.
 Each app variable may instead be given as =NAME_FILE= pointing at a Docker
 secret file. To use a hand-written config, mount it at =/etc/app/config.edn=.
 
+** The build key
+Desktop builds and Cucumber download =layout.msgpack= from a CMS. They sign the
+request with one Ed25519 key; it can only read what the CMS exports.
+- Private half: the GitHub secret =VMS_BUILD_KEY=, with =VMS_BUILD_KEY_ID= set
+  to =behave-build-1=. Never in git.
+- Public half: =app/behave-build-1.pub=, in git. Every CMS deployed from here
+  accepts it.
+
+To replace it, make a new pair, add its public half under a new name
+(=app/behave-build-2.pub=) in =app/behave-cms.config.edn.tmpl= and both Compose files,
+deploy, change the two secrets, then remove the old one the same way.
+#+begin_src sh
+(umask 077; openssl genpkey -algorithm ed25519 -out vms-build-key.pem)
+openssl pkey -in vms-build-key.pem -pubout -out app/behave-build-1.pub
+gh secret set VMS_BUILD_KEY -R firelab/behave-app < vms-build-key.pem
+gh secret set VMS_BUILD_KEY_ID -R firelab/behave-app --body behave-build-1
+#+end_src
+
 * Operations
 - Logs: =docker compose logs -f behave-cms= (all apps log to stdout).
 - Backup Datomic: =scripts/backup-datomic.sh /backups/datomic-$(date +%F).dump=.

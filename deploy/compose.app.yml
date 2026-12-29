@@ -32,6 +32,7 @@ secrets:
   cms.pub.pem: {file: keys/cms.pub.pem}
   behave.pem: {file: keys/behave.pem}
   behave.pub.pem: {file: keys/behave.pub.pem}
+  behave-build-1.pub: {file: app/behave-build-1.pub}
   behave-visitor.pem: {file: keys/behave-visitor.pem}
   behave-visitor.pub.pem: {file: keys/behave-visitor.pub.pem}
   otp-pepper: {file: keys/otp-pepper}

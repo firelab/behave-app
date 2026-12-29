@@ -21,7 +21,9 @@
                 :cms-private-key    "/run/secrets/cms.pem"
                 :cms-public-key     "/run/secrets/cms.pub.pem"
                 :cms-key-id         "cms-1"
-                :behave-public-keys {"behave-server-1" "/run/secrets/behave.pub.pem"}
+                ;; This server's Behave, and the builds on GitHub Actions.
+                :behave-public-keys {"behave-server-1" "/run/secrets/behave.pub.pem"
+                                     "behave-build-1"  "/run/secrets/behave-build-1.pub"}
                 ;; nginx, as a container sees it: an address on a Docker network.
                 :trusted-proxies    ["172.16.0.0/12" "192.168.0.0/16"]}
  :publish      {:targets ["http://behave:8080"]}}

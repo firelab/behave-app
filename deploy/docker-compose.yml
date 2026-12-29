@@ -87,7 +87,7 @@ services:
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
     mem_limit: ${CMS_MEMORY:-1536m}
     volumes: [cms-data:/var/lib/app]
-    secrets: [cms.pem, cms.pub.pem, behave.pub.pem, otp-pepper, totp-key]
+    secrets: [cms.pem, cms.pub.pem, behave.pub.pem, behave-build-1.pub, otp-pepper, totp-key]
     networks: [backend, frontend]
     depends_on:
       datomic-transactor: {condition: service_healthy}
@@ -145,6 +145,7 @@ secrets:
   cms.pub.pem: {file: keys/cms.pub.pem}
   behave.pem: {file: keys/behave.pem}
   behave.pub.pem: {file: keys/behave.pub.pem}
+  behave-build-1.pub: {file: app/behave-build-1.pub}   # in git; see README.org
   behave-visitor.pem: {file: keys/behave-visitor.pem}
   behave-visitor.pub.pem: {file: keys/behave-visitor.pub.pem}
   otp-pepper: {file: keys/otp-pepper}
