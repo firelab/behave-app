@@ -527,7 +527,13 @@
   (-> (find-element driver {:css ".wizard-header__io-tabs"})
       (e/find-el (by/attr= :text tab-name))
       (e/click!))
-  (wait-for-wizard driver))
+  ;; `.wizard` is on every page, so wait for the new page: checks made on the old
+  ;; one (e.g. which submodule tab is selected) would be wrong.
+  (wait-for-element-by-selector driver
+                                {:xpath (str "//div[contains(@class,'wizard-header__io-tabs')]"
+                                             "//div[contains(@class,'tab--selected')"
+                                             " and .//*[text()=\"" tab-name "\"]]")}
+                                10000))
 
 (defn navigate-to-inputs
   "Navigate to the Inputs tab in the wizard."
