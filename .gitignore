@@ -241,3 +241,6 @@ ci-db.sqlite
 # JWT signing keys (scripts/gen-jwt-keys.sh)
 .keys/
 *.pem
+
+## Datomic transactor config with the SQL password (copy datomic-sql.example.properties)
+bases/datomic_store/config/datomic-sql.properties

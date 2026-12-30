@@ -30,6 +30,17 @@
     (instance? datomic.peer.Connection conn)
     (d/db conn)))
 
+(defn- sql-credential
+  "`value`, else the environment variable `env-var`. Throws when neither is set:
+  there is no default."
+  [value env-var config-key]
+  (let [v (or value (System/getenv env-var))]
+    (when (or (nil? v) (= "" v))
+      (throw (ex-info (format "Datomic SQL %s missing: set :database %s in config.edn or %s."
+                              (name config-key) config-key env-var)
+                      {:missing config-key})))
+    v))
+
 (defn ->datomic-uri
   "Returns a Datomic Connection URI from a set of configuration parameters, which inclues:
   - `project`  [Required] - Project name within Datomic.
@@ -37,24 +48,22 @@
   - `host`     [Optional, Default: 'localhost'] - Host of JDBC connection.
   - `port`     [Optional, Default: 5432] - Port of JDBC connection.
   - `dbname`   [Optional, Default: 'datomic'] - Database name to connect to.
-  - `user`     [Optional, Default: 'datomic'] - Username to the JDBC connection.
-  - `password` [Optional, Default: 'datomic'] - Password to the JDBC connection."
+  - `user`     [Required, or env DATOMIC_SQL_USER] - Username to the JDBC connection.
+  - `password` [Required, or env DATOMIC_SQL_PASSWORD] - Password to the JDBC connection.
+    Use URL-safe characters (e.g. hex): it goes into the URI as is."
   [{:keys [project dbtype host port dbname user password]
-                      :or   {dbtype   "postgresql"
-                             host     "localhost"
-                             port     5432
-                             dbname   "datomic"
-                             user     "datomic"
-                             password "datomic"}}]
-
+    :or   {dbtype "postgresql"
+           host   "localhost"
+           port   5432
+           dbname "datomic"}}]
   (format "datomic:sql://%s?jdbc:%s://%s:%d/%s?user=%s&password=%s"
           project
           dbtype
           host
           port
           dbname
-          user
-          password))
+          (sql-credential user "DATOMIC_SQL_USER" :user)
+          (sql-credential password "DATOMIC_SQL_PASSWORD" :password)))
 
 ;;; Datomic Mapping
 

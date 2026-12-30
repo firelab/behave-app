@@ -1,7 +1,9 @@
 DROP DATABASE IF EXISTS datomic;
 DROP ROLE IF EXISTS datomic;
 
-CREATE ROLE datomic LOGIN PASSWORD 'datomic';
+-- Run with the password as a psql variable, never written here:
+--   psql -U postgres -v password="$DATOMIC_SQL_PASSWORD" -f 01_setup.sql
+CREATE ROLE datomic LOGIN PASSWORD :'password';
 
 CREATE DATABASE datomic
  WITH OWNER = datomic
