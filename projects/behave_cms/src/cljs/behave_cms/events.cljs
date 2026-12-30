@@ -111,7 +111,8 @@
 (reg-event-fx
  :refresh
  (fn [_ [_ new-route]]
-   (set! (.-location js/window) new-route)))
+   (set! (.-location js/window) new-route)
+   {}))
 
 (reg-event-db
  :popstate
@@ -191,6 +192,7 @@
                              fn-args]))]
     (ajax-request {:uri             uri
                    :method          method
+                   :headers         {"X-Requested-With" "XMLHttpRequest"}
                    :handler         handler
                    :params          {:api-args data}
                    :format          (edn-request-format)

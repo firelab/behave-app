@@ -10,7 +10,7 @@
 (defn- reset-link [forgot?]
   [:a {:style    ($/align :block :left)
        :href     "#"
-       :on-click #(reset! forgot? true)}
+       :on-click #(do (.preventDefault %) (reset! forgot? true))}
    "Forgot Password?"])
 
 (defn- verify-message [loading? verify-success? verify-error?]
@@ -19,16 +19,17 @@
     verify-success? "Verification Complete. Redirecting you to the dashboard."
     verify-error?   "Unable to verify your email. Please check your email for the verification link."))
 
-(defn valid-password? [pass re-pass]
+(defn valid-password?
+  "Returns why `pass` can't be used, or nil. The server checks the same
+  length rule (`passwords.interface/problem`); length is what makes a
+  password strong, so there are no character-class rules."
+  [pass re-pass]
   (cond
-    (< (count pass) 8)
-    "Password must be at least 8 characters."
+    (< (count pass) 12)
+    "Password must be at least 12 characters."
 
-    (not (re-find #"[\!\@\#\$\%\^\&\*\?]" pass))
-    "Password must contain a special character (!?@#$%^&*)."
-
-    (not (re-find #"\d" pass))
-    "Password must contain a number (0-9)."
+    (> (count pass) 128)
+    "Password must be at most 128 characters."
 
     (not= pass re-pass)
     "Passwords do not match."))
@@ -42,8 +43,8 @@
   (r/with-let [password        (r/atom nil)
                re-password     (r/atom nil)
                error           (r/atom nil)
+               server-error    (rf/subscribe [:state :reset-error])
                reset-password! (fn []
-                                 (println "--- Checking passwords" @password @re-password (valid-password? @password @re-password))
                                  (reset! error (valid-password? @password @re-password))
                                  (when (nil? @error)
                                    (rf/dispatch [:auth/reset-password email reset-key @password])))]
@@ -73,8 +74,8 @@
             :required  true
             :on-change #(reset! re-password (u/input-value %))
             :value     @re-password}]]]
-        (when @error
-          [:div.invalid-feedback {:style {:display "block"}} @error])
+        (when-let [message (or @error @server-error)]
+          [:div.invalid-feedback {:style {:display "block"}} message])
         [:button.btn.btn-primary {:type "submit"} "Reset Password"]]]]]))
 
 (defn verify-email-page
@@ -114,13 +115,82 @@
            ["Email" email "email" "email"]]
           #(rf/dispatch [:auth/invite-user @full-name @email])])]]]))
 
+(defn verify-code-page
+  "The root component for the /verify-code page. With an emailed code it asks
+  for the 6-digit code we emailed. With an authenticator app (`method` is
+  \"totp\") it asks for the app's code and offers a recovery code instead.
+  The user may trust this device for 30 days."
+  [{:keys [redirect method]}]
+  (r/with-let [code          (r/atom "")
+               trust-device? (r/atom false)
+               recovery?     (r/atom false)
+               loading?      (rf/subscribe [:state :loading?])
+               code-error    (rf/subscribe [:state :code-error])
+               app?          (= "totp" method)]
+    [:div.container
+     [:div.row {:style {:display "flex" :justify-content "center" :margin "5rem"}}
+      [:div.col-6
+       [:form
+        {:on-submit #(do (.preventDefault %)
+                         (.stopPropagation %)
+                         (rf/dispatch [:auth/verify-code @code @trust-device? redirect
+                                       (cond @recovery? "recovery"
+                                             app?       "totp"
+                                             :else      "email")]))}
+        (cond
+          @recovery? [:h3 "Use a recovery code"]
+          app?       [:h3 "Authenticator app"]
+          :else      [:h3 "Check your email"])
+        [:p (cond
+              @recovery? "Enter one of the recovery codes you saved when you set up your app. Each one works once."
+              app?       "Enter the 6-digit code from your authenticator app."
+              :else      "We sent a 6-digit code to your email address. It expires in 10 minutes.")]
+        [:div.mb-3
+         [:label.form-label
+          (if @recovery? "Recovery code" "Code")
+          [:input.form-control
+           (cond-> {:type          "text"
+                    :name          "code"
+                    :auto-complete (if @recovery? "off" "one-time-code")
+                    :auto-focus    true
+                    :required      true
+                    :value         @code
+                    :on-change     #(reset! code (u/input-value %))}
+             @recovery? (assoc :max-length 12)
+             (not @recovery?) (assoc :inputmode "numeric"
+                                     :pattern "[0-9]{6}"
+                                     :max-length 6))]]]
+        [:div.form-check.mb-3
+         [:input.form-check-input
+          {:type      "checkbox"
+           :id        "trust-device"
+           :checked   @trust-device?
+           :on-change #(swap! trust-device? not)}]
+         [:label.form-check-label {:for "trust-device"} "Trust this device for 30 days"]]
+        (when @code-error
+          [:div.invalid-feedback {:style {:display "block"}} @code-error])
+        [:button.btn.btn-primary {:type "submit" :disabled @loading?} "Verify"]
+        (cond
+          @recovery? [:button.btn.btn-link {:type     "button"
+                                            :on-click #(reset! recovery? false)}
+                      "Use my app code instead"]
+          app?       [:button.btn.btn-link {:type     "button"
+                                            :on-click #(reset! recovery? true)}
+                      "Use a recovery code instead"]
+          :else      [:button.btn.btn-link {:type     "button"
+                                            :on-click #(rf/dispatch [:auth/resend-code])}
+                      "Send a new code"])
+        [:div [:a {:href "/login"} "Back to log in"]]]]]]))
+
 (defn login-page
   "The root component for the /login page.
   Displays either the login form or request new password form and a link to the register page."
   [{:keys [redirect]}]
-  (let [forgot?  (r/atom false)
-        email    (r/atom "")
-        password (r/atom "")]
+  (r/with-let [forgot?     (r/atom false)
+               email       (r/atom "")
+               password    (r/atom "")
+               login-error (rf/subscribe [:state :login-error])
+               reset-msg   (rf/subscribe [:state :reset-message])]
     [:div.container
      [:div.row {:style {:display "flex" :justify-content "center" :margin "5rem"}}
       [:div.col-6
@@ -129,11 +199,15 @@
           "Request New Password"
           "Submit"
           [["Email" email "email" "email"]]
-          #(rf/dispatch [:auth/reset-password @email])]
+          #(rf/dispatch [:auth/request-reset @email])]
          [simple-form
           "Log in"
           "Log in"
           [["Email"    email    "email"    "email"]
            ["Password" password "password" "current-password"]]
           #(rf/dispatch [:auth/login @email @password redirect])
-          reset-link])]]]))
+          #(reset-link forgot?)])
+       (when (and @login-error (not @forgot?))
+         [:div.invalid-feedback {:style {:display "block"}} @login-error])
+       (when (and @reset-msg @forgot?)
+         [:div.alert.alert-info {:style {:margin-top "1rem"}} @reset-msg])]]]))

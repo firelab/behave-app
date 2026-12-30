@@ -260,7 +260,8 @@
   (go
     #_(println "-- CALL REMOTE " url data)
     (let [fetch-params {:method  "post"
-                        :headers (merge {"Accept" "application/edn"}
+                        :headers (merge {"X-Requested-With" "XMLHttpRequest"
+                                         "Accept"           "application/edn"}
                                         (when-not (= (type data) js/FormData)
                                           {"Content-Type" "application/edn"}))
                         :body    (cond
@@ -280,7 +281,8 @@
 (defmethod call-remote! :put [_ url data]
   (go
     (let [fetch-params {:method  "put"
-                        :headers (merge {"Accept" "application/edn"}
+                        :headers (merge {"X-Requested-With" "XMLHttpRequest"
+                                         "Accept"           "application/edn"}
                                         (when-not (= (type data) js/FormData)
                                           {"Content-Type" "application/edn"}))
                         :body    (cond
@@ -300,7 +302,8 @@
 (defmethod call-remote! :delete [_ url data]
   (go
     (let [fetch-params {:method  "delete"
-                        :headers (merge {"Accept" "application/edn"}
+                        :headers (merge {"X-Requested-With" "XMLHttpRequest"
+                                         "Accept"           "application/edn"}
                                         (when-not (= (type data) js/FormData)
                                           {"Content-Type" "application/edn"}))
                         :body    (cond
@@ -319,15 +322,15 @@
 (defmethod call-remote! :post-text [_ url data]
   (go
     (let [fetch-params {:method  "post"
-                        :headers (merge {"Accept" "application/transit+json"}
+                        :headers (merge {"X-Requested-With" "XMLHttpRequest"
+                                         "Accept"           "application/transit+json"}
                                         (when-not (= (type data) js/FormData)
                                           {"Content-Type" "application/edn"}))
                         :body    (cond
                                    (= js/FormData (type data)) data
                                    data                        (pr-str data)
                                    :else                       nil)}
-          response     (<! (fetch (str url "?auth-token=883kljlsl36dnll9s9l2ls8xksl")
-                                  fetch-params))]
+          response     (<! (fetch url fetch-params))]
       (if response
         {:success (.-ok response)
          :status  (.-status response)
@@ -339,15 +342,15 @@
 (defmethod call-remote! :post-blob [_ url data]
   (go
     (let [fetch-params {:method  "post"
-                        :headers (merge {"Accept" "application/transit+json"}
+                        :headers (merge {"X-Requested-With" "XMLHttpRequest"
+                                         "Accept"           "application/transit+json"}
                                         (when-not (= (type data) js/FormData)
                                           {"Content-Type" "application/edn"}))
                         :body    (cond
                                    (= js/FormData (type data)) data
                                    data                        (pr-str data)
                                    :else                       nil)}
-          response     (<! (fetch (str url "?auth-token=883kljlsl36dnll9s9l2ls8xksl")
-                                  fetch-params))]
+          response     (<! (fetch url fetch-params))]
       (if response
         {:success (.-ok response)
          :status  (.-status response)

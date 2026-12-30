@@ -4,7 +4,6 @@
                                                  edn-response-format]]
             [ajax.protocols              :as pr]
             [austinbirch.reactive-entity :as re]
-            [behave-cms.config           :refer [get-config]]
             [behave.schema.core          :refer [all-schemas]]
             [clojure.set                 :refer [union]]
             [datascript.core             :as d]
@@ -83,8 +82,8 @@
     (when-not (empty? datoms)
       (swap! my-txs union (txs datoms))
       (let [datoms (mapv #(replace-with-nid % @nid-map) datoms)]
-        (ajax-request {:uri             (str "/sync?auth-token="
-                                             (get-config :secret-token))
+        (ajax-request {:uri             "/sync"
+                       :headers         {"X-Requested-With" "XMLHttpRequest"}
                        :params          {:tx-data datoms}
                        :method          :post
                        :handler         println
@@ -117,8 +116,7 @@
 (defn load-store!
   "Loads/syncs the Datom store from datoms the backend."
   []
-  (ajax-request {:uri             (str "/sync?auth-token="
-                                       (get-config :secret-token))
+  (ajax-request {:uri             "/sync"
                  :handler         load-data-handler
                  :format          {:content-type "application/text" :write str}
                  :response-format {:description  "ArrayBuffer"
