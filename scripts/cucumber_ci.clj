@@ -33,8 +33,10 @@
 ;;   --stop              halt at the first failing scenario; forces 1 shard unless
 ;;                       --shards given
 ;;   --sync-vms          before anything else, download the latest layout.msgpack from the VMS
-;;                       (CMS) over the tracked copy. URL + token come from env
-;;                       CUCUMBER_VMS_URL / CUCUMBER_VMS_AUTH_TOKEN, else config.edn :vms.
+;;                       (CMS) over the tracked copy, with a service JWT signed by a Behave
+;;                       key. URL, key path and key ID come from env CUCUMBER_VMS_URL /
+;;                       CUCUMBER_VMS_KEY_PATH / CUCUMBER_VMS_KEY_ID, else config.edn
+;;                       :vms {:url :key-path :key-id}.
 ;;                       Any failure aborts the run (no silent fallback to a stale layout).
 ;;   --repeat N          run the driver pass N times against the same build + servers
 ;;                       (default 1). N > 1 writes each pass to <run-dir>/iter-NN/ and a
@@ -90,6 +92,7 @@
             [babashka.http-client :as http]
             [babashka.process     :as p]
             [browser              :as browser]
+            [cheshire.core        :as json]
             [clojure.edn          :as edn]
             [clojure.java.io      :as io]
             [clojure.string       :as str]))
@@ -138,14 +141,39 @@
     (println (format "cucumber:ci: provisioned %s from %s (was absent)" app-config ci-config-src))))
 
 (defn- vms-credentials
-  "{:url :token} from env CUCUMBER_VMS_URL / CUCUMBER_VMS_AUTH_TOKEN, else config.edn :vms."
+  "{:url :key-path :key-id} from env CUCUMBER_VMS_URL / CUCUMBER_VMS_KEY_PATH /
+  CUCUMBER_VMS_KEY_ID, else config.edn :vms."
   []
-  (let [env-url   (System/getenv "CUCUMBER_VMS_URL")
-        env-token (System/getenv "CUCUMBER_VMS_AUTH_TOKEN")]
-    (if (and (not (str/blank? env-url)) (not (str/blank? env-token)))
-      {:url env-url :token env-token :source "env"}
-      (let [{:keys [url secret-token]} (some-> app-config io/file slurp edn/read-string :vms)]
-        {:url url :token secret-token :source app-config}))))
+  (let [env {:url      (System/getenv "CUCUMBER_VMS_URL")
+             :key-path (System/getenv "CUCUMBER_VMS_KEY_PATH")
+             :key-id   (System/getenv "CUCUMBER_VMS_KEY_ID")}]
+    (if (every? (comp not str/blank?) (vals env))
+      (assoc env :source "env")
+      (-> (some-> app-config io/file slurp edn/read-string :vms)
+          (select-keys [:url :key-path :key-id])
+          (assoc :source app-config)))))
+
+(defn- b64url [^bytes bs]
+  (.encodeToString (.withoutPadding (java.util.Base64/getUrlEncoder)) bs))
+
+(defn- service-token
+  "A 60-second EdDSA service JWT for the CMS (same claims as
+   behave.download-vms), signed with the PKCS#8 PEM private key at `key-path`."
+  [key-path key-id]
+  (let [der   (.decode (java.util.Base64/getMimeDecoder)
+                       (str/replace (slurp key-path) #"-----[A-Z ]+-----" ""))
+        pk    (.generatePrivate (java.security.KeyFactory/getInstance "Ed25519")
+                                (java.security.spec.PKCS8EncodedKeySpec. der))
+        now   (quot (System/currentTimeMillis) 1000)
+        part  #(b64url (.getBytes (json/generate-string %) "UTF-8"))
+        input (str (part {:alg "EdDSA" :kid key-id})
+                   "."
+                   (part {:iss "behave"            :aud "cms" :sub "behave"   :typ "service" :scope "vms:export"
+                          :jti (str (random-uuid)) :iat now   :exp (+ now 60)}))
+        sig   (doto (java.security.Signature/getInstance "Ed25519")
+                (.initSign pk)
+                (.update (.getBytes input "UTF-8")))]
+    (str input "." (b64url (.sign sig)))))
 
 (defn- sha256-short [^bytes bs]
   (let [digest (.digest (java.security.MessageDigest/getInstance "SHA-256") bs)]
@@ -156,20 +184,20 @@
    behave.download-vms/export-from-vms) over the tracked copy. Exits non-zero on any failure so
    the suite never runs against a stale layout. Never logs the token or full URL."
   []
-  (let [{:keys [url token source]} (vms-credentials)]
-    (when (or (str/blank? url) (str/blank? token))
-      (println "ERROR: --sync-vms needs CUCUMBER_VMS_URL + CUCUMBER_VMS_AUTH_TOKEN (or :vms :url/:secret-token in config.edn)")
+  (let [{:keys [url key-path key-id source]} (vms-credentials)]
+    (when (some str/blank? [url key-path key-id])
+      (println "ERROR: --sync-vms needs CUCUMBER_VMS_URL + CUCUMBER_VMS_KEY_PATH + CUCUMBER_VMS_KEY_ID (or :vms :url/:key-path/:key-id in config.edn)")
       (System/exit 1))
-    (let [base                                                                                      (str/replace url #"/+$" "")
-          host                                                                                      (.getHost (java.net.URI. base))
-          _                                                                                         (println (format "▶ syncing layout.msgpack from VMS %s (credentials: %s)…" host source))
+    (let [base                                                                                       (str/replace url #"/+$" "")
+          host                                                                                       (.getHost (java.net.URI. base))
+          _                                                                                          (println (format "▶ syncing layout.msgpack from VMS %s (credentials: %s)…" host source))
           {:keys [status body]}
           (try (http/get (str base "/sync")
-                         {:query-params {"auth-token" token}
-                          :headers      {"Accept" "application/msgpack"}
-                          :as           :bytes
-                          :throw        false
-                          :timeout      120000})
+                         {:headers {"Accept"        "application/msgpack"
+                                    "Authorization" (str "Bearer " (service-token key-path key-id))}
+                          :as      :bytes
+                          :throw   false
+                          :timeout 120000})
                (catch Exception e
                  (println (format "ERROR: VMS sync request to %s failed: %s" host (.getMessage e)))
                  (System/exit 1)))]
