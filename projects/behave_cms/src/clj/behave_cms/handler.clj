@@ -1,5 +1,6 @@
 (ns behave-cms.handler
   (:require [behave-cms.file-io                 :refer [file-handler]]
+            [behave-cms.health                  :refer [health-handler]]
             [behave-cms.remote-api              :refer [api-handler clj-handler]]
             [behave-cms.routes                  :refer [app-routes api-routes public-routes]]
             [behave-cms.sync                    :refer [sync-handler]]
@@ -29,36 +30,48 @@
             [ring.util.codec                    :refer [url-decode url-encode]]
             [ring.util.response                 :refer [redirect]]))
 
-(defn- string-to-bytes [s] (.getBytes s))
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Routing Handler
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defn bad-uri? [uri] (str/includes? (str/lower-case uri) "php"))
+(defn bad-uri?
+  "True for PHP probe URIs."
+  [uri]
+  (str/includes? (str/lower-case uri) "php"))
 
-(defn token-resp [{:keys [auth-token]} handler]
+(defn token-resp
+  "`handler` when `auth-token` matches `:secret-token`, else 403."
+  [{:keys [auth-token]} handler]
   (if (= auth-token (get-config :secret-token))
     handler
     (constantly (data-response "Forbidden" {:status 403}))))
 
-(defn public-route? [uri]
+(defn public-route?
+  "True when `uri` matches a public route."
+  [uri]
   (when-let [route (or (match-route api-routes uri) (match-route app-routes uri))]
     (some? (public-routes (:handler route)))))
 
-(defn authenticated-page [uri {:keys [user-uuid]} handler]
+(defn authenticated-page
+  "`handler` for public routes or logged-in users, else a login redirect."
+  [uri {:keys [user-uuid]} handler]
   (if (or (public-route? uri) user-uuid)
     handler
     (constantly (redirect (format "/login?redirect=%s" (url-encode uri))))))
 
-(defn authenticated-api [uri {:keys [user-uuid]} handler]
+(defn authenticated-api
+  "`handler` for public routes or logged-in users, else 403."
+  [uri {:keys [user-uuid]} handler]
   (if (or (public-route? uri) user-uuid)
     handler
     (constantly (data-response "Forbidden" {:status 403}))))
 
-(defn routing-handler [{:keys [uri session params] :as request}]
+(defn routing-handler
+  "Dispatches `request` by URI."
+  [{:keys [uri session params] :as request}]
   (let [next-handler (cond
                        (bad-uri? uri)                  (constantly (data-response "Forbidden" {:status 403}))
+                       (= uri "/health")               #'health-handler
                        (str/starts-with? uri "/sync")  (token-resp params sync-handler)
                        (match-route api-routes uri)    (authenticated-api uri session api-handler)
                        (str/starts-with? uri "/clj/")  (token-resp params clj-handler)
@@ -70,20 +83,26 @@
 ;; Custom Middlewares
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defn wrap-req-content-type+accept [handler]
+(defn wrap-req-content-type+accept
+  "Copies the content-type and accept headers onto the request."
+  [handler]
   (fn [{:keys [headers] :as req}]
     (handler (assoc req
                     :content-type (get headers "content-type")
                     :accept       (get headers "accept")))))
 
-(defn wrap-request-logging [handler]
+(defn wrap-request-logging
+  "Logs each request, minus secrets."
+  [handler]
   (fn [request]
     (let [{:keys [uri request-method params]} request
           param-str                           (pr-str (dissoc params :auth-token :password :re-password))]
       (log-str "Request(" (name request-method) "): \"" uri "\" " param-str)
       (handler request))))
 
-(defn wrap-response-logging [handler]
+(defn wrap-response-logging
+  "Logs each response, abbreviated."
+  [handler]
   (fn [request]
     (let [{:keys [status headers body] :as response} (handler request)
           content-type                               (headers "Content-Type")]
@@ -102,7 +121,9 @@
                  body))
       response)))
 
-(defn parse-query-string [query-string]
+(defn parse-query-string
+  "Parses an EDN-valued query string into a map."
+  [query-string]
   (let [keyvals (-> (url-decode query-string)
                     (str/split #"&"))]
     (reduce (fn [params keyval]
@@ -112,7 +133,9 @@
             {}
             keyvals)))
 
-(defn wrap-edn-params [handler]
+(defn wrap-edn-params
+  "Merges EDN request params into `:params`."
+  [handler]
   (fn [{:keys [content-type request-method query-string body params] :as request}]
     (if (= content-type "application/edn")
       (let [get-params  (when (and (= request-method :get)
@@ -124,7 +147,9 @@
         (handler (assoc request :params (merge params get-params post-params))))
       (handler request))))
 
-(defn wrap-transit-params [handler]
+(defn wrap-transit-params
+  "Merges Transit request params into `:params`."
+  [handler]
   (fn [{:keys [content-type request-method query-string body params] :as request}]
     (if (= content-type "application/transit+json")
       (let [get-params  (when (and (= request-method :get)
@@ -136,11 +161,15 @@
         (handler (assoc request :params (merge params get-params post-params))))
       (handler request))))
 
-(defn wrap-session-params [handler]
+(defn wrap-session-params
+  "Merges the session into `:params`."
+  [handler]
   (fn [{:keys [session] :as request}]
     (handler (update request :params merge session))))
 
-(defn wrap-exceptions [handler]
+(defn wrap-exceptions
+  "Logs exceptions; responds with their message and `:status` (default 500)."
+  [handler]
   (fn [request]
     (try
       (handler request)
@@ -155,12 +184,16 @@
 ;; Handler Stacks
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defn optional-middleware [handler mw use?]
+(defn optional-middleware
+  "Applies `mw` to `handler` when `use?`."
+  [handler mw use?]
   (if use?
     (mw handler)
     handler))
 
-(defn create-handler-stack [ssl? reload?]
+(defn create-handler-stack
+  "Ring handler stack; `ssl?` redirects to HTTPS, `reload?` reloads code."
+  [ssl? reload?]
   (-> routing-handler
       (optional-middleware wrap-ssl-redirect ssl?)
       wrap-request-logging
@@ -188,4 +221,5 @@
 
 ;; This is for Figwheel
 (def development-app
+  "Dev handler stack for Figwheel."
   (create-handler-stack false true))

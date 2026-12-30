@@ -10,7 +10,9 @@
             [msgpack.core      :as msg]
             [msgpack.extensions]))
 
-(defn- find-app-js []
+(defn find-app-js
+  "App bundle URL path, per `public/cljs/manifest.edn` when present."
+  []
   (if-let [manifest (io/resource "public/cljs/manifest.edn")]
     (as-> (slurp manifest) app
       (edn/read-string app)
@@ -48,7 +50,9 @@
                  {:secret-token (get-config :secret-token)}}))
         "); };")])
 
-(defn render-page [{:keys [route-params] :as match}]
+(defn render-page
+  "Handler rendering the app page for route `match` (404 when nil)."
+  [{:keys [route-params] :as match}]
   (fn [{:keys [params]}]
     {:status  (if (some? match) 200 404)
      :headers {"Content-Type" "text/html"}
@@ -58,13 +62,17 @@
                 [:div#app]
                 (cljs-init (merge route-params params))])}))
 
-(defn body->transit [body & [fmt]]
+(defn body->transit
+  "Transit string of `body` (`fmt` defaults to `:json`)."
+  [body & [fmt]]
   (let [out    (ByteArrayOutputStream. 4096)
         writer (transit/writer out (or fmt :json))]
     (transit/write writer body)
     (.toString out)))
 
-(defn body->msgpack [body]
+(defn body->msgpack
+  "MessagePack stream of `body`."
+  [body]
   (ByteArrayInputStream. (msg/pack body)))
 
 (defn data-response
@@ -74,18 +82,19 @@
    otherwise the body and type are passed through."
   ([body]
    (data-response body {}))
-  ([body {:keys [status type session]
-          :or   {status 200 type :edn}
-          :as   params}]
+  ([body {:keys     [status session]
+          resp-type :type
+          :or       {status 200 resp-type :edn}
+          :as       params}]
    (merge (when (contains? params :session) {:session session})
           {:status  status
-           :headers {"Content-Type" (condp = type
+           :headers {"Content-Type" (condp = resp-type
                                       :edn     "application/edn"
                                       :transit "application/transit+json"
                                       :json    "application/json"
                                       :msgpack "application/msgpack"
-                                      type)}
-           :body    (condp = type
+                                      resp-type)}
+           :body    (condp = resp-type
                       :edn     (pr-str         body)
                       :transit (body->transit  body)
                       :json    (json/write-str body)

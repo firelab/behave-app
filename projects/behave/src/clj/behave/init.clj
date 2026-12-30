@@ -5,7 +5,6 @@
             [config.interface           :refer [get-config load-config]]
             [datom-compressor.interface :as c]
             [datom-store.main           :as s]
-            [file-utils.interface       :refer [os-path]]
             [logging.interface          :refer [log-str]]
             [transport.interface        :refer [clj-> mime->type]])
   (:import (java.io ByteArrayInputStream)))
@@ -27,18 +26,11 @@
 (defn- resource [s]
   (.getResource (ClassLoader/getSystemClassLoader) s))
 
-(defn init! []
+(defn init!
+  "Loads config.edn and connects to the worksheet store."
+  []
   (load-config (resource "config.edn"))
-  (let [config (update-in (get-config :database :config)
-                          [:store :path]
-                          os-path)
-        ;; Test-support (parallel sharding): a per-shard server JVM sets
-        ;; -Dbehave.store.path so each shard resets+connects its OWN db file. config.edn is
-        ;; reloaded on every /api/init (above), so a startup-only override wouldn't survive —
-        ;; the property is re-read here each init. Inert (no property) in dev/prod.
-        config (if-let [p (System/getProperty "behave.store.path")]
-                 (assoc-in config [:store :path] (os-path p))
-                 config)]
+  (let [config (store/db-config)]
     (log-str "LOADED CONFIG" (get-config :database :config))
     (io/make-parents (get-in config [:store :path]))
     ;; Test-only (config-gated): delete the store before reconnecting so every session
@@ -50,7 +42,9 @@
       (io/delete-file (get-in config [:store :path]) true))
     (store/connect! config)))
 
-(defn init-handler [{:keys [request-method accept] :as req}]
+(defn init-handler
+  "`GET /api/init`: reconnects and returns the worksheet datoms."
+  [{:keys [request-method accept] :as req}]
   (log-str "Request Received:" (select-keys req [:uri :request-method :params]))
   (let [res-type (or (mime->type accept) :edn)]
     (when (= request-method :get)
