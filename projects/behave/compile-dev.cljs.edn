@@ -3,7 +3,7 @@
 {:main          "behave.client"
  :output-dir    "resources/public/cljs"
  :output-to     "resources/public/cljs/app.js"
- :asset-path    "/cljs/"
+ :asset-path    "/cljs"
  :source-map    true
  :optimizations :none
  :pretty-print  true

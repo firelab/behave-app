@@ -118,9 +118,9 @@
              :build-uberjar    {:extra-deps {slipset/deps-deploy {:mvn/version "0.2.2"}}
                                 :exec-fn    triangulum.packaging/build-uberjar
                                 :exec-args  {:app-name behave-cms :main-ns behave-cms.server}}
-             :figwheel-lib     {:extra-deps {com.bhauman/figwheel-main {:mvn/version "0.2.13"}}}
+             :figwheel-lib     {:extra-deps {com.bhauman/figwheel-main {:mvn/version "0.2.20"}}}
              :figwheel         {:extra-paths ["test/cljs"]
-                                :extra-deps  {com.bhauman/figwheel-main       {:mvn/version "0.2.13"}
+                                :extra-deps  {com.bhauman/figwheel-main       {:mvn/version "0.2.20"}
                                               com.bhauman/rebel-readline-cljs {:mvn/version "0.1.4"}}
                                 :main-opts   ["-m" "figwheel.main" "-b" "compile-dev" "-r"]}
              :compile-cljs     {:main-opts ["-m" "behave-cms.compile-cljs" "compile-prod.cljs.edn"]}

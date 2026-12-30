@@ -79,7 +79,7 @@
                  org.clojure/data.csv                    {:mvn/version "1.0.0"}
 
                 ;; Clojure/Script Deps
-                 com.bhauman/figwheel-main               {:mvn/version "0.2.18"}
+                 com.bhauman/figwheel-main               {:mvn/version "0.2.20"}
                  org.clojure/clojurescript               {:mvn/version "1.11.54"}
                  org.clojure/core.async                  {:mvn/version "1.2.603"}
                  binaryage/devtools                      {:mvn/version "1.0.5"}
