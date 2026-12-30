@@ -9,6 +9,7 @@
                  ;; Components
                  "components/async_utils/src"
                  "components/browser_utils/src"
+                 "components/crypto/src"
                  "components/csv_parser/src"
                  "components/cucumber/src"
                  "components/cucumber_test_generator/src"
@@ -21,14 +22,19 @@
                  "components/dom_utils/src"
                  "components/ds_schema_utils/src"
                  "components/jcef/src"
+                 "components/jwt/src"
                  "components/logging/src"
                  "components/file_utils/src"
                  "components/markdown2hiccup/src"
                  "components/map_utils/src"
                  "components/number_utils/src"
+                 "components/otp/src"
+                 "components/passwords/src"
+                 "components/rate_limit/src"
                  "components/server/src"
                  "components/schema_migrate/src"
                  "components/string_utils/src"
+                 "components/totp/src"
                  "components/transport/src"
                  "components/version_utils/src"
 
@@ -42,6 +48,7 @@
 
    :extra-deps  {;; Clojure Deps
                  bk/ring-gzip                            {:mvn/version "0.3.0"}
+                 buddy/buddy-sign                        {:mvn/version "3.5.351"}
                  clj-http/clj-http                       {:mvn/version "3.10.1"}
                  com.cognitect/transit-clj               {:mvn/version "1.0.324"}
                  com.datomic/peer                        {:mvn/version "1.0.7745"}
@@ -57,6 +64,9 @@
                  org.clojure/data.json                   {:mvn/version "1.0.0"}
                  org.clojure/math.combinatorics          {:mvn/version "0.3.0"}
                  org.clojure/data.xml                    {:mvn/version "0.2.0-alpha7"}
+                 org.bouncycastle/bcprov-jdk18on         {:mvn/version "1.87"}
+                 org.bouncycastle/bcpkix-jdk18on         {:mvn/version "1.87"}
+                 org.bouncycastle/bcutil-jdk18on         {:mvn/version "1.87"}
                  org.mindrot/jbcrypt                     {:mvn/version "0.4"}
                  org.postgresql/postgresql               {:mvn/version "42.7.12"}
                  org.xerial/sqlite-jdbc                  {:mvn/version "3.43.0.0"}
@@ -120,6 +130,7 @@
 
   :test                                      {:extra-paths [;; Components
                                                             "components/browser_utils/test"
+                                                            "components/crypto/test"
                                                             "components/csv_parser/test"
                                                             "components/config/test"
                                                             "components/data_utils/test"
@@ -128,11 +139,18 @@
                                                             "components/datom_utils/test"
                                                             "components/dom_utils/test"
                                                             "components/ds_schema_utils/test"
+                                                            "components/file_utils/test"
+                                                            "components/jwt/test"
+                                                            "components/logging/test"
                                                             "components/markdown2hiccup/test"
                                                             "components/map_utils/test"
                                                             "components/number_utils/test"
+                                                            "components/otp/test"
+                                                            "components/passwords/test"
+                                                            "components/rate_limit/test"
                                                             "components/server/test"
                                                             "components/string_utils/test"
+                                                            "components/totp/test"
                                                             "components/transport/test"
                                                             "components/version_utils/test"
 
@@ -140,6 +158,42 @@
                                                             "bases/behave_routing/test"
                                                             "bases/behave_schema/test"
                                                             "bases/datom_store/test"]}
+
+  ;; Tests of the shared server code (CLJ): clojure -M:test-server
+  :test-server
+  {:extra-deps  {sig/crypto                           {:local/root "components/crypto"}
+                 sig/datom-store                      {:local/root "bases/datom_store"}
+                 sig/file-utils                       {:local/root "components/file_utils"}
+                 sig/jwt                              {:local/root "components/jwt"}
+                 sig/logging                          {:local/root "components/logging"}
+                 sig/otp                              {:local/root "components/otp"}
+                 sig/passwords                        {:local/root "components/passwords"}
+                 sig/rate-limit                       {:local/root "components/rate_limit"}
+                 sig/server                           {:local/root "components/server"}
+                 sig/totp                             {:local/root "components/totp"}
+                 org.clojure/clojure                  {:mvn/version "1.12.8"}
+                 io.github.cognitect-labs/test-runner {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+   :extra-paths ["bases/datom_store/test"
+                 "components/crypto/test"
+                 "components/file_utils/test"
+                 "components/jwt/test"
+                 "components/logging/test"
+                 "components/otp/test"
+                 "components/passwords/test"
+                 "components/rate_limit/test"
+                 "components/server/test"
+                 "components/totp/test"]
+   :main-opts   ["-m" "cognitect.test-runner"
+                 "-d" "bases/datom_store/test"
+                 "-d" "components/crypto/test"
+                 "-d" "components/file_utils/test"
+                 "-d" "components/jwt/test"
+                 "-d" "components/logging/test"
+                 "-d" "components/otp/test"
+                 "-d" "components/passwords/test"
+                 "-d" "components/rate_limit/test"
+                 "-d" "components/server/test"
+                 "-d" "components/totp/test"]}
 
   :behave/app
   {:extra-paths
