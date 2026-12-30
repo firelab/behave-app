@@ -50,11 +50,11 @@ Feature: Surface Input - Fuel Moisture -> By Size Class -> 100-h Fuel Moisture
       | Fuel Model | Standard | Fuel Model | SH4/144 - Low load, humid climate timber-shrub (Static)                                            |
       | Fuel Model | Standard | Fuel Model | SH7/147 - Very high load, dry climate shrub (Static)                                               |
       | Fuel Model | Standard | Fuel Model | SH8/148 - High load, humid climate shrub (Static)                                                  |
-      | Fuel Model | Standard | Fuel Model | SCAL17/150 - Chamise with Moderate Load Grass, 4 feet (Static)                                     |
-      | Fuel Model | Standard | Fuel Model | SCAL15/151 - Chamise with Low Load Grass, 3 feet (Static)                                          |
-      | Fuel Model | Standard | Fuel Model | SCAL16/152 - North Slope Ceanothus with Moderate Load Grass (Static)                               |
-      | Fuel Model | Standard | Fuel Model | SCAL14/153 - Manzanita/Scrub Oak with Low Load Grass (Static)                                      |
-      | Fuel Model | Standard | Fuel Model | SCAL18/154 - Coastal Sage/Buckwheat Scrub with Low Load Grass (Static)                             |
+      | Fuel Model | Standard | Fuel Model | SCAL150/150 - Chamise with Moderate Load Grass, 4 feet (Static)                                    |
+      | Fuel Model | Standard | Fuel Model | SCAL151/151 - Chamise with Low Load Grass, 3 feet (Static)                                         |
+      | Fuel Model | Standard | Fuel Model | SCAL152/152 - North Slope Ceanothus with Moderate Load Grass (Static)                              |
+      | Fuel Model | Standard | Fuel Model | SCAL153/153 - Manzanita/Scrub Oak with Low Load Grass (Static)                                     |
+      | Fuel Model | Standard | Fuel Model | SCAL154/154 - Coastal Sage/Buckwheat Scrub with Low Load Grass (Static)                            |
       | Fuel Model | Standard | Fuel Model | TU1/161 - Light load, dry climate timber-grass-shrub (Dynamic)                                     |
       | Fuel Model | Standard | Fuel Model | TU2/162 - Moderate load, humid climate timber-shrub (Static)                                       |
       | Fuel Model | Standard | Fuel Model | TU3/163 - Moderate load, humid climate timber-grass-shrub (Dynamic)                                |
