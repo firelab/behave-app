@@ -33,7 +33,7 @@
        (rest csv-data)))
 
 (def species-master-table
-  (with-open [reader (io/reader "projects/behave_cms/resources/public/csv/mortality_tree_species_master_table_gacc.csv")]
+  (with-open [reader (io/reader "projects/behave_cms/resources/csv/mortality_tree_species_master_table_gacc.csv")]
     (csv-data->maps (doall (csv/read-csv reader)))))
 
 (set (map :Species species-master-table))

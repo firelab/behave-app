@@ -29,7 +29,7 @@
 
 #_{:clj-kondo/ignore [:missing-docstring]}
 (def species-master-table
-  (fetch-csv "projects/behave_cms/resources/public/csv/mortality_tree_species_master_table.csv"))
+  (fetch-csv "projects/behave_cms/resources/csv/mortality_tree_species_master_table.csv"))
 
 #_{:clj-kondo/ignore [:missing-docstring]}
 (def bole-char-species-codes
