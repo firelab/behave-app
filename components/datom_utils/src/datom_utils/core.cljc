@@ -17,7 +17,28 @@
        (flatten)
        (filter #(= :db.type/tuple (:db/valueType %)))
        (map :db/ident)
-       (into #{:user/password :user/reset-key :db/txInstant})))
+       (into #{:user/password
+               :user/reset-key
+               :user/reset-key-expires-at
+               :user/pending-email
+               :user/email-change-hash
+               :user/email-change-expires-at
+               :user/otp-hash
+               :user/otp-expires-at
+               :user/otp-attempts
+               :user/token-version
+               :trusted-device/uuid
+               :trusted-device/user
+               :trusted-device/expires-at
+               :user/totp-secret
+               :user/totp-pending-secret
+               :user/totp-pending-at
+               :user/totp-enrolled-at
+               :user/totp-last-step
+               :recovery-code/user
+               :recovery-code/hash
+               :recovery-code/used-at
+               :db/txInstant})))
 
 (defn safe-attr?
   "Filters for datoms that are not tuples, passwords, or transaction dates to
