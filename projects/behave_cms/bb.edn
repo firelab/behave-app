@@ -8,6 +8,8 @@
   stop      {:depends [-project]
              :task (shell (format "systemctl --user stop %s" -project))}
   build-js  (clojure "-M:compile-cljs")
+  test:clj  {:doc  "Run the server-side (CLJ) tests."
+             :task (clojure "-M:test-clj")}
   uber      (clojure "-X:build-uberjar")
   pull      (shell "git pull")
   restart   (do

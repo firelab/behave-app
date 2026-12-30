@@ -67,7 +67,6 @@
                  org.bouncycastle/bcprov-jdk18on         {:mvn/version "1.87"}
                  org.bouncycastle/bcpkix-jdk18on         {:mvn/version "1.87"}
                  org.bouncycastle/bcutil-jdk18on         {:mvn/version "1.87"}
-                 org.mindrot/jbcrypt                     {:mvn/version "0.4"}
                  org.postgresql/postgresql               {:mvn/version "42.7.12"}
                  org.xerial/sqlite-jdbc                  {:mvn/version "3.43.0.0"}
                  ring/ring                               {:mvn/version "1.15.6"}

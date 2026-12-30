@@ -1,10 +1,5 @@
 (ns behave-cms.remote-api
-  (:require [behave-cms.authentication :refer [invite-user!
-                                               login!
-                                               logout!
-                                               set-email!
-                                               reset-password!
-                                               reset-key!
+  (:require [behave-cms.authentication :refer [reset-password!
                                                verify-email!]]
             [behave-cms.export         :refer [sync-images]]
             [behave-cms.routes         :refer [api-routes]]
@@ -13,21 +8,17 @@
             [clojure.data.json         :as json]
             [clojure.repl              :refer [demunge]]
             [clojure.string            :as str]
-            [config.interface          :refer [get-config]]))
+            [config.interface          :refer [get-config]]
+            [logging.interface         :refer [redact]]))
 
 (defn log-str [& args]
   (when (= "dev" (get-config :server :mode))
-    (apply println args)))
+    (apply println (map redact args))))
 
 (def name->fn {"sync-images" sync-images})
 
-(def api-handlers {; Authorization
-                   :api/login          login!
-                   :api/logout         logout!
-                   :api/invite-user    invite-user!
+(def api-handlers {; Authorization (login, codes, logout: behave-cms.auth.login)
                    :api/reset-password reset-password!
-                   :api/set-email      set-email!
-                   :api/reset-key      reset-key!
                    :api/verify-email   verify-email!})
 
 (defn- fn->sym [f]
@@ -54,7 +45,7 @@
           response   (if (and (map? api-result) (:status api-result))
                        api-result
                        (data-response api-result {:type (if (= content-type "application/edn") :edn :json)}))]
-      (log-str response)
+      (log-str "API Response: " (:status response))
       response)
     (data-response "There is no valid handler with this name." {:status 400})))
 

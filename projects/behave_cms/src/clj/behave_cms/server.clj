@@ -1,13 +1,15 @@
 (ns behave-cms.server
-  (:require [behave-cms.handler  :refer [create-handler-stack]]
-            [behave-cms.store    :as store]
-            [clojure.core.server :refer [start-server]]
-            [clojure.java.io     :as io]
-            [clojure.string      :as str]
-            [clojure.tools.cli   :refer [parse-opts]]
-            [config.interface    :refer [load-config get-config]]
-            [logging.interface   :refer [log-str start-logging!]]
-            [ring.adapter.jetty  :refer [run-jetty]])
+  (:require [behave-cms.auth.tokens :refer [check-keys!]]
+            [behave-cms.auth.totp-enrol :refer [check-config!]]
+            [behave-cms.handler     :refer [create-handler-stack]]
+            [behave-cms.store       :as store]
+            [clojure.core.server    :refer [start-server]]
+            [clojure.java.io        :as io]
+            [clojure.string         :as str]
+            [clojure.tools.cli      :refer [parse-opts]]
+            [config.interface       :refer [load-config get-config]]
+            [logging.interface      :refer [log-str start-logging!]]
+            [ring.adapter.jetty     :refer [run-jetty]])
   (:gen-class))
 
 (defonce server           (atom nil))
@@ -86,22 +88,38 @@
           {:options {} :defaults {}}
           options))
 
+;; HTTPS
+
+(def ^:private keystore-path "./.key/keystore.pkcs12")
+
+(defn- ssl-options
+  "Jetty's HTTPS options. The keystore password comes from `:server
+  :keystore-password` or env CMS_KEYSTORE_PASSWORD; there is no default."
+  [https-port]
+  (let [password (or (get-config :server :keystore-password)
+                     (System/getenv "CMS_KEYSTORE_PASSWORD"))]
+    (when (str/blank? password)
+      (throw (ex-info (str "HTTPS needs the keystore password: set :server :keystore-password"
+                           " in config.edn or CMS_KEYSTORE_PASSWORD.")
+                      {})))
+    {:ssl?                   true
+     :ssl-port               https-port
+     :keystore               keystore-path
+     :keystore-type          "pkcs12"
+     :keystore-scan-interval keystore-scan-interval
+     :key-password           password}))
+
 ;; Public functions
 
 (defn start-server! [{:keys [http-port https-port mode log-dir repl]}]
-  (let [has-key? (.exists (io/file "./.key/keystore.pkcs12"))
+  (let [has-key? (.exists (io/file keystore-path))
         ssl?     (and has-key? https-port)
         handler  (create-handler-stack ssl? (= mode "dev"))
         config   (merge
                   {:port  http-port
                    :join? false}
                   (when ssl?
-                    {:ssl?                   true
-                     :ssl-port               https-port
-                     :keystore               "./.key/keystore.pkcs12"
-                     :keystore-type          "pkcs12"
-                     :keystore-scan-interval keystore-scan-interval
-                     :key-password           "foobar"}))]
+                    (ssl-options https-port)))]
     (if (and (not has-key?) https-port)
       (log-str "ERROR:\n"
                "  An SSL key is required if an HTTPS port is specified.\n"
@@ -111,6 +129,8 @@
           (println "Starting REPL server on port 5555")
           (reset! repl-server (start-server {:name :pyr-repl :port 5555 :accept 'clojure.core.server/repl})))
         (init-db!)
+        (check-keys!)
+        (check-config!)
         (reset! server (run-jetty handler config))
         (reset! clean-up-service (start-clean-up-service!))
         (start-logging! {:log-dir log-dir})))))

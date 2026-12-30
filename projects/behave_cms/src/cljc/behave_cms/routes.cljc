@@ -5,12 +5,16 @@
 (def admin-routes  #{:users :invite-user})
 
 (def public-routes #{:login
-                     :dashboard
+                     :verify-code
                      :verify-email
                      :reset-password
                      :api/login
+                     :api/verify-code
+                     :api/resend-code
+                     :api/logout
                      :api/verify-email
-                     :api/reset-password})
+                     :api/reset-password
+                     :api/reset-key})
 
 (def singular       {:applications      :application
                      :classes           :class
@@ -71,10 +75,22 @@
     [["" :api-index]
      ["/" [;; System API Methods
            ["login"          :api/login]
+           ["verify-code"    :api/verify-code]
+           ["resend-code"    :api/resend-code]
+           ["logout"         :api/logout]
            ["verify-email"   :api/verify-email]
+           ["set-email"      :api/set-email]
            ["set-password"   :api/set-password]
            ["reset-password" :api/reset-password]
+           ["reset-key"      :api/reset-key]
            ["invite-user"    :api/invite-user]
+           ["second-factors"            :api/second-factors]
+           ["totp/enrol/begin"          :api/totp-enrol-begin]
+           ["totp/enrol/confirm"        :api/totp-enrol-confirm]
+           ["totp/enrol/cancel"         :api/totp-enrol-cancel]
+           ["totp/recovery-codes"       :api/totp-recovery-regenerate]
+           ["totp/disable"              :api/totp-disable]
+           ["totp/admin-reset"          :api/totp-admin-reset]
 
             ;; Custom API routes
            ["variables/search" :api/search-variables]]]]]))
@@ -121,7 +137,22 @@
 
       ;; System Routes
      ["login"          :login]
+     ["verify-code"    :verify-code]
      ["verify-email"   :verify-email]
      ["set-password"   :set-password]
      ["reset-password" :reset-password]
-     ["invite-user"    :invite-user]]]))
+     ["invite-user"    :invite-user]
+     ["security"       :security]]]))
+
+(defn admin-page?
+  "True when `path` is a page only super-admins may open (see [[admin-routes]])."
+  [path]
+  (contains? admin-routes (:handler (bidi/match-route app-routes path))))
+
+(defn visible-pages
+  "The `pages` (maps with a `:path`) to show a user: all of them for a
+  super-admin, and none of the [[admin-page?]] ones for anyone else."
+  [pages super-admin?]
+  (if super-admin?
+    pages
+    (vec (remove (comp admin-page? :path) pages))))

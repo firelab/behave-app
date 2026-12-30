@@ -8,7 +8,13 @@
              com.draines/postal             {:mvn/version "2.0.3"}
              me.raynes/fs                   {:mvn/version "1.4.6"}
              org.clojure/clojure            {:mvn/version "1.12.8"}
-             org.mindrot/jbcrypt            {:mvn/version "0.4"}
+             ;; Bouncy Castle: keep every module on the version the passwords
+             ;; component uses (buddy-core alone brings 1.75).
+             org.bouncycastle/bcprov-jdk18on {:mvn/version "1.87"}
+             org.bouncycastle/bcpkix-jdk18on {:mvn/version "1.87"}
+             org.bouncycastle/bcutil-jdk18on {:mvn/version "1.87"}
+             ;; QR codes for authenticator-app set-up
+             com.google.zxing/core          {:mvn/version "3.5.3"}
              ring/ring                      {:mvn/version "1.15.6"}
              ring/ring-defaults             {:mvn/version "0.3.3"}
              ring/ring-headers              {:mvn/version "0.3.0"}
@@ -88,6 +94,7 @@
              sig/async-utils                {:local/root "../../components/async_utils"}
              sig/browser-utils              {:local/root "../../components/browser_utils"}
              sig/config                     {:local/root "../../components/config"}
+             sig/crypto                     {:local/root "../../components/crypto"}
              sig/data-utils                 {:local/root "../../components/data_utils"}
              sig/date-utils                 {:local/root "../../components/date_utils"}
              sig/datom-compressor           {:local/root "../../components/datom_compressor" :exclusions [datascript/datascript io.replikativ/datahike]}
@@ -95,11 +102,16 @@
              sig/dom-utils                  {:local/root "../../components/dom_utils"}
              sig/ds-schema-utils            {:local/root "../../components/ds_schema_utils"}
              sig/file-utils                 {:local/root "../../components/file_utils"}
+             sig/jwt                        {:local/root "../../components/jwt"}
              sig/logging                    {:local/root "../../components/logging"}
              sig/markdown2hiccup            {:local/root "../../components/markdown2hiccup"}
              sig/number-utils               {:local/root "../../components/number_utils"}
+             sig/otp                        {:local/root "../../components/otp"}
+             sig/passwords                  {:local/root "../../components/passwords"}
+             sig/rate-limit                 {:local/root "../../components/rate_limit"}
              sig/server                     {:local/root "../../components/server"}
              sig/string-utils               {:local/root "../../components/string_utils"}
+             sig/totp                       {:local/root "../../components/totp"}
              sig/transport                  {:local/root "../../components/transport"}
              sig/map-utils                  {:local/root "../../components/map_utils"}
              sig/cucumber-test-generator    {:local/root "../../components/cucumber_test_generator"}
@@ -135,4 +147,8 @@
              :check-deps       {:extra-deps {olical/depot {:mvn/version "2.3.0"}}
                                 :main-opts  ["-m" "depot.outdated.main"]}
              :test             {:extra-paths ["test/cljs"]
-                                :extra-deps  {}}}}
+                                :extra-deps  {}}
+             ;; Server-side (CLJ) tests: clojure -M:test-clj
+             :test-clj         {:extra-paths ["test/clj"]
+                                :extra-deps  {io.github.cognitect-labs/test-runner {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+                                :main-opts   ["-m" "cognitect.test-runner" "-d" "test/clj"]}}}
