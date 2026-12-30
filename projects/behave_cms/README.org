@@ -80,19 +80,7 @@ emails codes and accepts them, so an enrolled user can sign in there with the
 emailed code and the app adds nothing. Stop the older version before any user
 enrols, and do not run both for the same users.
 
-** Passkeys (turned off for now)
-Passkeys (WebAuthn) are built but turned off: the browser has no passkey UI
-(nothing loads =authentication/passkeys.cljs=), and the server answers 404 on
-every passkey route unless =:auth :webauthn= is set in =config.edn=. Leave it
-unset: with the API on, a recently signed-in session could add a passkey and
-then sign in with it alone, without the password or app code.
-
-To bring them back, set =:auth :webauthn= (=:rp-id= and =:origin= must match
-the host the CMS is served from), require the namespace from
-=behave-cms.authentication.core=, and restore the UI from git history. See
-[[file:PASSKEYS.org][PASSKEYS.org]] for the design and the open questions. Library:
-=com.yubico/webauthn-server-core= 2.10.1 or later.
-
+** Changing an email
 To change their email, a signed-in user calls =POST /api/set-email= with
 ={:password :new-email}= (there is no page for it yet). The old address is told,
 and the new one gets a link to =/verify-email= that works once, for an hour; the

@@ -83,10 +83,7 @@
                                                       "behave-server-2" (:public behave-server-keys)
                                                       "behave-build-1"  (:public behave-build-keys)}
                                  :cms-key-id         "cms-1"
-                                 :cookie-attrs       {:secure true}
-                                 :webauthn           {:rp-id   "localhost"
-                                                      :origin  "http://localhost"
-                                                      :rp-name "Behave CMS (test)"}}
+                                 :cookie-attrs       {:secure true}}
 
                        :publish {:targets ["http://behave-a.test" "http://behave-b.test"
                                            "http://behave-c.test" "http://behave-d.test"]}}))))

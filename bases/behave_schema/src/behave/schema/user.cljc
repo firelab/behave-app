@@ -115,44 +115,6 @@
     :db/valueType   :db.type/long
     :db/cardinality :db.cardinality/one}
 
-   ;; Passkeys (WebAuthn credentials). Additive only: an older CMS ignores these attributes.
-
-   {:db/ident       :passkey/credential-id
-    :db/doc         "The WebAuthn credential ID, base64url, as the authenticator reported it."
-    :db/valueType   :db.type/string
-    :db/unique      :db.unique/identity
-    :db/cardinality :db.cardinality/one}
-
-   {:db/ident       :passkey/user
-    :db/doc         "The user the passkey signs in."
-    :db/valueType   :db.type/ref
-    :db/cardinality :db.cardinality/one}
-
-   {:db/ident       :passkey/public-key-cose
-    :db/doc         "The credential's public key, COSE-encoded."
-    :db/valueType   :db.type/bytes
-    :db/cardinality :db.cardinality/one}
-
-   {:db/ident       :passkey/sign-count
-    :db/doc         "The last signature counter the authenticator reported."
-    :db/valueType   :db.type/long
-    :db/cardinality :db.cardinality/one}
-
-   {:db/ident       :passkey/name
-    :db/doc         "A label the user gave the passkey, such as \"Work laptop\"."
-    :db/valueType   :db.type/string
-    :db/cardinality :db.cardinality/one}
-
-   {:db/ident       :passkey/created-at
-    :db/doc         "When the passkey was registered."
-    :db/valueType   :db.type/instant
-    :db/cardinality :db.cardinality/one}
-
-   {:db/ident       :passkey/last-used-at
-    :db/doc         "When the passkey last signed the user in."
-    :db/valueType   :db.type/instant
-    :db/cardinality :db.cardinality/one}
-
    ;; Authenticator app (TOTP) and recovery codes. Additive only: an older CMS
    ;; ignores these attributes. Secrets are AES-256-GCM ciphertext (auth/crypto).
 

@@ -14,9 +14,7 @@
                      :api/logout
                      :api/verify-email
                      :api/reset-password
-                     :api/reset-key
-                     :api/passkey-sign-in-options
-                     :api/passkey-sign-in})
+                     :api/reset-key})
 
 (def singular       {:applications      :application
                      :classes           :class
@@ -87,12 +85,6 @@
            ["reset-password" :api/reset-password]
            ["reset-key"      :api/reset-key]
            ["invite-user"    :api/invite-user]
-           ["passkeys"       :api/passkey-list]
-           ["passkeys/register-options" :api/passkey-register-options]
-           ["passkeys/register"         :api/passkey-register]
-           ["passkeys/delete"           :api/passkey-delete]
-           ["passkeys/sign-in-options"  :api/passkey-sign-in-options]
-           ["passkeys/sign-in"          :api/passkey-sign-in]
            ["second-factors"            :api/second-factors]
            ["totp/enrol/begin"          :api/totp-enrol-begin]
            ["totp/enrol/confirm"        :api/totp-enrol-confirm]

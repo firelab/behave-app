@@ -208,9 +208,8 @@
 
 (defn admin-reset!
   "`POST /api/totp/admin-reset` with `{:email}`. Super-admins only. Clears every
-  second factor the named user has (app, recovery codes, pending set-up and
-  passkeys) and signs that user out everywhere, so they fall back to the
-  emailed code."
+  second factor the named user has (app, recovery codes and pending set-up) and
+  signs that user out everywhere, so they fall back to the emailed code."
   [request]
   (let [actor (:session request)]
     (if-not (:super-admin? actor)
@@ -221,7 +220,6 @@
         (if-not user
           (message 404 "No user has that email.")
           (do (store/clear-second-factors! conn user)
-              (store/retract-passkeys! conn user)
               (audit! "admin-reset" (:user/uuid user) (str "by=" (:user-uuid actor)))
               (data-response {:message (str "Reset the second factors for " email ".")})))))))
 

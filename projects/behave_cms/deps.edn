@@ -13,7 +13,6 @@
              org.bouncycastle/bcprov-jdk18on {:mvn/version "1.87"}
              org.bouncycastle/bcpkix-jdk18on {:mvn/version "1.87"}
              org.bouncycastle/bcutil-jdk18on {:mvn/version "1.87"}
-             com.yubico/webauthn-server-core {:mvn/version "2.10.1"}
              com.google.zxing/core          {:mvn/version "3.5.3"}
              ring/ring                      {:mvn/version "1.15.6"}
              ring/ring-defaults             {:mvn/version "0.3.3"}

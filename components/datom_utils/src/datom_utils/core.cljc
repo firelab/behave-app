@@ -30,13 +30,6 @@
                :trusted-device/uuid
                :trusted-device/user
                :trusted-device/expires-at
-               :passkey/credential-id
-               :passkey/user
-               :passkey/public-key-cose
-               :passkey/sign-count
-               :passkey/name
-               :passkey/created-at
-               :passkey/last-used-at
                :user/totp-secret
                :user/totp-pending-secret
                :user/totp-pending-at

@@ -38,13 +38,6 @@
             ;; Add the new kid before removing the old one to rotate a key; remove a kid
             ;; to revoke that signer. In production, list the server key and the build key.
             :behave-public-keys {"behave-server-1" "../../.keys/behave.pub.pem"}
-            ;; Passkeys: turned off for now. Setting :webauthn turns the passkey API back on
-            ;; (the browser has no passkey UI until it is restored).
-            ;; Passkeys. rp-id is the host name users see in the browser (no scheme or port).
-            ;; Each environment needs its own values; passkeys do not carry across hosts.
-            ;; :webauthn {:rp-id   "firelab-dev.example.com"
-            ;;            :origin  "https://firelab-dev.example.com"
-            ;;            :rp-name "Behave CMS"}
             ;; Proxies (IPs or CIDRs) whose X-Forwarded-For is believed, for rate limits.
             ;; Behind nginx, list nginx here and set in nginx:
             ;;   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

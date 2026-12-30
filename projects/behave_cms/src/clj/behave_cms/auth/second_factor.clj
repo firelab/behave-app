@@ -3,10 +3,7 @@
 
   A user with a confirmed authenticator app owes a six-digit app code, or one
   recovery code. Anyone else owes the emailed code, until they enrol. An
-  emailed code is never accepted from a user who has enrolled.
-
-  Passkeys do not come through here. A passkey is a complete sign-in on its
-  own (see `behave-cms.auth.passkeys`)."
+  emailed code is never accepted from a user who has enrolled."
   (:require [behave-cms.auth.crypto   :as crypto]
             [behave-cms.auth.otp      :as otp]
             [behave-cms.auth.recovery :as recovery]

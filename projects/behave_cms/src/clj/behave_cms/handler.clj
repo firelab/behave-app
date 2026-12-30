@@ -1,6 +1,5 @@
 (ns behave-cms.handler
   (:require [behave-cms.auth.login              :as login]
-            [behave-cms.auth.passkeys           :as passkeys]
             [behave-cms.auth.totp-enrol         :as totp-enrol]
             [behave-cms.authentication          :refer [invite-user-request! request-reset! set-email-request!]]
             [behave-cms.file-io                 :refer [file-handler]]
@@ -14,7 +13,6 @@
             [clojure.stacktrace                 :as st]
             [clojure.string                     :as str]
             [cognitect.transit                  :as transit]
-            [config.interface                   :refer [get-config]]
             [logging.interface                  :refer [log-str redact]]
             [ring.middleware.absolute-redirects :refer [wrap-absolute-redirects]]
             [ring.middleware.content-type       :refer [wrap-content-type]]
@@ -94,17 +92,10 @@
     handler
     (constantly (data-response "Forbidden" {:status 403}))))
 
-(def ^:private passkeys-off
-  "Answers every passkey route while passkeys are turned off."
-  (zipmap (keys passkeys/handlers)
-          (repeat (constantly (data-response {:message "Not found."} {:status 404})))))
-
 (defn- request-handlers
-  "API handlers that take the whole Ring request and check auth themselves.
-  Passkeys are on only when `:auth :webauthn` is set in config.edn."
+  "API handlers that take the whole Ring request and check auth themselves."
   []
   (merge login/handlers
-         (if (get-config :auth :webauthn) passkeys/handlers passkeys-off)
          totp-enrol/handlers
          {:api/publish     publish!
           :api/reset-key   request-reset!

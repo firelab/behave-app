@@ -1,9 +1,8 @@
 (ns behave-cms.auth.totp-flow-test
   "The authenticator app through the whole CMS handler stack: the emailed code
   before enrolment, enrolment, app-code sign-in, recovery codes, replay,
-  disable, super-admin reset, and passkeys."
-  (:require [behave-cms.auth.passkeys        :as passkeys]
-            [behave-cms.auth.recovery        :as recovery]
+  disable, and super-admin reset."
+  (:require [behave-cms.auth.recovery        :as recovery]
             [behave-cms.auth.second-factor   :as second-factor]
             [behave-cms.auth.store           :as store]
             [behave-cms.auth.test-support    :as ts :refer [request body cookies]]
@@ -240,51 +239,11 @@
     (testing "the old recovery codes do not work"
       (is (= 401 (:status (recovery-sign-in email code)))))))
 
-(deftest admin-reset-also-removes-passkeys-test
-  (ts/create-user! "admin@example.com" :super-admin? true)
-  (ts/create-user! email)
-  (enrol! (email-session! email))
-  (store/save-passkey! (ts/conn) (ts/user email) {:credential-id "cred-reset"      :cose  (byte-array 0)
-                                                  :sign-count    0                 :label "Laptop"
-                                                  :at            (java.util.Date.)})
-  (is (= 1 (count (store/passkeys-of (d/db (ts/conn)) (ts/user email)))))
-  (is (= 200 (:status (request :post "/api/totp/admin-reset"
-                               :cookies (email-session! "admin@example.com")
-                               :body {:api-args {:email email}}))))
-  (is (empty? (store/passkeys-of (d/db (ts/conn)) (ts/user email)))))
-
 (deftest admin-reset-unknown-user-test
   (ts/create-user! "admin@example.com" :super-admin? true)
   (let [admin (email-session! "admin@example.com")]
     (is (= 404 (:status (request :post "/api/totp/admin-reset" :cookies admin
                                  :body {:api-args {:email "nobody@example.com"}}))))))
-
-;;; Passkeys
-
-(defn- passkey-sign-in! [credential-id]
-  (let [options (request :post "/api/passkeys/sign-in-options")]
-    (request :post "/api/passkeys/sign-in"
-             :body {:api-args {:challenge-id (:challenge-id (edn-body options))
-                               :credential   credential-id}})))
-
-(deftest passkey-sign-in-never-asks-for-the-app-code-test
-  (ts/create-user! email)
-  (let [[secret] (enrol! (email-session! email))
-        user     (ts/user email)]
-    (store/save-passkey! (ts/conn) user {:credential-id "cred-1" :cose  (byte-array 0)
-                                         :sign-count    0        :label "Test"         :at (java.util.Date.)})
-    (reset! ts/sent-mail [])
-    (with-redefs [passkeys/finish-sign-in
-                  (fn [_ _] {:user-uuid (:user/uuid user) :cred-id "cred-1" :sign-count 1})]
-      (let [r (passkey-sign-in! "{}")]
-        (testing "a verified passkey is a complete sign-in"
-          (is (= 200 (:status r)))
-          (is (seq (get (cookies r) "behave_cms_session")))
-          (is (empty? (get (cookies r) "behave_cms_mfa")) "no second step: the mfa cookie is cleared"))
-        (is (empty? @ts/sent-mail) "no email was sent")))
-    (testing "the password still asks for the app code: passkeys are optional"
-      (is (= {:mfa-required? true :method "totp"} (edn-body (ts/login! email))))
-      (is (= 200 (:status (ts/verify! (ts/login! email) (app-code secret :ahead 1))))))))
 
 ;;; Status and audit
 
