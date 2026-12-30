@@ -136,4 +136,9 @@
                                 :main-opts  ["-m" "depot.outdated.main"]}
              :download-vms     {:exec-fn behave.download-vms/exec-export-from-vms}
              :test             {:extra-paths ["test/cljs"]
-                                :extra-deps  {}}}}
+                                :extra-deps  {}}
+             ;; Server-side (CLJ) tests: clojure -M:test-clj
+             ;; The shared code they rely on has its own: `bb test:server` at the repo root.
+             :test-clj         {:extra-paths ["test/clj"]
+                                :extra-deps  {io.github.cognitect-labs/test-runner {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+                                :main-opts   ["-m" "cognitect.test-runner" "-d" "test/clj"]}}}
