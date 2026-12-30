@@ -1,5 +1,6 @@
 (ns file-utils.interface
-  (:require [file-utils.core :as c]))
+  (:require [file-utils.core    :as c]
+            [file-utils.private :as private]))
 
 (def ^{:argslist '([file image-max-size image-quality]
                    [file image-max-size image-quality output-file])
@@ -52,3 +53,25 @@
 (def ^{:arglist '([org-name app-name])
        :doc     "Returns the OS-specific location for application data."}
   app-data-dir c/app-data-dir)
+
+;;; Private files
+
+(def ^{:arglists '([file])
+       :doc      "The POSIX permissions of `file` as a string such as `rw-------`."}
+  posix-mode private/posix-mode)
+
+(def ^{:arglists '([file])
+       :doc      "Makes `file` (a file or directory) readable and writable by its
+            owner alone. Does nothing on file systems without POSIX
+            permissions. Returns `file`."}
+  owner-only! private/owner-only!)
+
+(def ^{:arglists '([dir])
+       :doc      "Creates the directory `dir` if needed and makes it owner-only
+            (0700). Returns `dir`."}
+  ensure-private-dir! private/ensure-private-dir!)
+
+(def ^{:arglists '([prefix suffix] [dir prefix suffix])
+       :doc      "A new, empty temp file that only its owner can read and write
+            (0600), in `dir` (default: the system temp dir)."}
+  private-temp-file! private/private-temp-file!)
