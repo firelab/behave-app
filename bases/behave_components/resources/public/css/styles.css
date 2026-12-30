@@ -2327,6 +2327,11 @@ p {
   color: var(--gray-7);
 }
 
+.multi-select__prompt__error {
+  margin-left: 0.5em;
+  color: var(--error);
+}
+
 .multi-select__search {
   padding: 0px 20px 4px 20px;
 }

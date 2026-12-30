@@ -399,10 +399,11 @@
   - [Optional] `color-tags`:
      - `:label` - label of the option
      - `:color` - color of the tag
-  - [Optional] `fill?`: expanded options grow to fill a flex parent"
+  - [Optional] `fill?`: expanded options grow to fill a flex parent
+  - [Optional] `error-msg`: error text shown next to `prompt1`"
   [{:keys [input-label prompt1 prompt2 prompt3 expand-options-button-label
            collapse-options-button-label options filter-tags color-tags
-           disable-multi-valued-input? fill?]}]
+           disable-multi-valued-input? fill? error-msg]}]
   (r/with-let [selections    (r/atom (into empty-selections
                                            (filter #(true? (:selected? %)) options)))
                show-options? (r/atom false)
@@ -427,7 +428,10 @@
                             (when-let [n @options-node]
                               (set! (.-scrollTop n) 0)))]
       [:div {:class ["multi-select" (when fill? "multi-select--fill")]}
-       [:div.multi-select__prompt prompt1]
+       [:div.multi-select__prompt
+        prompt1
+        (when error-msg
+          [:span.multi-select__prompt__error {:role "alert"} error-msg])]
        (when (seq color-tags)
          [:div.multi-select__color-tags
           (for [{:keys [label color]} color-tags]

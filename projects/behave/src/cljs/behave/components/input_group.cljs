@@ -192,7 +192,10 @@
                                             (when tags {:tags (set (map :bp/nid tags))})
                                             (when color-tag {:color-tag {:color (:tag/color color-tag)}})))]
     (let [*disable-multi-valued-input? (rf/subscribe [:wizard/disable-multi-valued-input? ws-uuid gv-uuid])
-          *variable-name               (rf/subscribe [:wizard/gv-uuid->default-variable-name gv-uuid])]
+          *variable-name               (rf/subscribe [:wizard/gv-uuid->default-variable-name gv-uuid])
+          *value                       (rf/subscribe [:worksheet/input-value ws-uuid group-uuid repeat-id gv-uuid])
+          *multi-value-error?          (rf/subscribe [:wizard/multi-valued-input-not-allowed? ws-uuid gv-uuid @*value])
+          *multi-value-error-msg       (rf/subscribe [:wizard/multi-valued-input-not-allowed-error-msg])]
       [:div.wizard-input
        {:class    (when workflow (str "wizard-input--" (name workflow)))
         :on-click on-focus-click
@@ -206,6 +209,9 @@
                  ;; options list fills the panel (app-style.css)
                  :fill?                         (and (= workflow :guided) sole-input?)
                  :options                       (doall (map ->option options))}
+
+          @*multi-value-error?
+          (assoc :error-msg @*multi-value-error-msg)
 
           (:list/tag-set llist)
           (assoc :filter-tags (map (fn [{id              :bp/nid
