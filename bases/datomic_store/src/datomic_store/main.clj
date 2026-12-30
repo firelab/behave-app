@@ -1,13 +1,13 @@
 (ns datomic-store.main
   (:require [clojure.set           :refer [map-invert]]
             [clojure.string        :as str]
-            [datomic.api           :as d]
             [datom-utils.interface :refer [ref-attrs
                                            datoms->map
                                            safe-attr?
                                            split-datoms
                                            safe-deref
-                                           unsafe-attrs]]))
+                                           unsafe-attrs]]
+            [datomic.api           :as d]))
 
 ;;; Connection
 
@@ -143,9 +143,16 @@
 (defonce ^:private tx-queue (atom '()))
 (defonce ^:private tx-index (atom (sorted-map)))
 
-(defn- record-tx! [{:keys [tx-data]}]
-  (->> tx-data
-       (split-datoms)
+(defn- safe-datoms
+  "`datoms` from `db` as `[e a v tx op]` vectors whose attribute is an ident,
+  without unsafe attributes (passwords, codes, tokens and the like)."
+  [db datoms]
+  (->> (split-datoms datoms)
+       (map #(update % 1 (partial d/ident db)))
+       (filter #(safe-attr? @stored-unsafe-attrs %))))
+
+(defn- record-tx! [{:keys [db-after tx-data]}]
+  (->> (safe-datoms db-after tx-data)
        (group-by #(nth % 3))
        (swap! tx-index merge)))
 
@@ -158,12 +165,9 @@
 
 (defn- build-tx-index! [conn]
   (let [db (unwrap-db conn)]
-    (as-> db %
-      (d/datoms % :eavt)
-      (split-datoms %)
-      (filter #(safe-attr? @stored-unsafe-attrs %) %)
-      (group-by (fn [d] (nth d 3)) %)
-      (swap! tx-index merge %))))
+    (->> (safe-datoms db (d/datoms db :eavt))
+         (group-by #(nth % 3))
+         (swap! tx-index merge))))
 
 (defn transact
   "Transacts to `conn` `tx-data`. `tx-data` must be a collection."
@@ -259,7 +263,7 @@
   (let [datoms (if ds-mapping?
                  (mapv (partial map-ds->datomic-eid (ref-attrs schema)) datoms)
                  datoms)
-        tx-map (group-by #(nth % 3) datoms)]
+        tx-map (group-by #(nth % 3) (filter #(safe-attr? @stored-unsafe-attrs %) datoms))]
     (swap! tx-index merge tx-map)
     (transact (unwrap-conn conn)
               (mapv ->tx datoms))
@@ -297,14 +301,13 @@
 (defn latest-datoms
   "Retrieves the latest transactions since `tx-id`"
   [_ tx-id & [ds-mapping? schema]]
-  (->> @tx-index
-       (keys)
-       (filter (partial < tx-id))
-       (mapcat (partial get @tx-index))
-       #(if ds-mapping?
-          (mapv (partial map-datomic->ds-eid (ref-attrs schema)) %)
-          identity)
-       (into [])))
+  (let [index  @tx-index
+        datoms (->> (keys index)
+                    (filter (partial < tx-id))
+                    (mapcat (partial get index)))]
+    (if ds-mapping?
+      (mapv (partial map-datomic->ds-eid (ref-attrs schema)) datoms)
+      (vec datoms))))
 
 ;;; Migrate
 
