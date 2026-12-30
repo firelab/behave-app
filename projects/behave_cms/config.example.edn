@@ -1,0 +1,46 @@
+;; Example CMS config for local development. Copy it to resources/config.edn (which git
+;; ignores) and adjust. Key paths are relative to projects/behave_cms, where the server
+;; runs; make the keys with scripts/gen-jwt-keys.sh (they land in .keys/, ignored by git).
+{:database {:project  "behave"
+            :host     "localhost"
+            :port     5432
+            :dbname   "datomic"
+            ;; "datomic" is for local development only. There is no default; on a
+            ;; server, set the real values here or in DATOMIC_SQL_USER / DATOMIC_SQL_PASSWORD.
+            :user     "datomic"
+            :password "datomic"}
+ ;; With --https-port and ./.key/keystore.pkcs12, also set :keystore-password
+ ;; (or CMS_KEYSTORE_PASSWORD). There is no default.
+ :server   {:http-port 8082
+            :mode      "dev"}
+ ;; Outgoing mail. For local work, run a mail catcher such as mailpit
+ ;; (SMTP on 1025, web UI on 8025) so login codes never leave the machine.
+ :mail     {:host     "localhost"
+            :port     1025
+            :tls      false
+            :user     "cms@localhost"
+            :pass     "unused"
+            :site-url "http://localhost:8082"}
+ :auth     {;; Secret (>= 32 bytes) that login-code hashes are keyed with (HMAC-SHA256).
+            ;; Keep it out of the database and out of git; rotating it voids live codes.
+            :otp-pepper-path    "../../.keys/otp-pepper"
+            ;; 32 random bytes, base64. Encrypts authenticator-app secrets in the database.
+            ;; Losing it makes every enrolled app unusable (recovery codes still work).
+            :totp-key-path      "../../.keys/totp-key"
+            ;; The name the authenticator app shows for this CMS. Required.
+            :totp-issuer        "Behave CMS (dev)"
+            ;; The CMS signs sessions, login steps and trusted devices.
+            :cms-private-key    "../../.keys/cms.pem"
+            :cms-public-key     "../../.keys/cms.pub.pem"
+            ;; Behave signers the CMS accepts on GET /sync and /clj/sync-images, by kid.
+            ;; Add the new kid before removing the old one to rotate a key; remove a kid
+            ;; to revoke that signer. In production, list the server key and the build key.
+            :behave-public-keys {"behave-server-1" "../../.keys/behave.pub.pem"}
+            ;; Proxies (IPs or CIDRs) whose X-Forwarded-For is believed, for rate limits.
+            ;; Behind nginx, list nginx here and set in nginx:
+            ;;   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            ;; Default: none, so every client is the socket peer. List the exact
+            ;; address nginx connects from ("::1" if it proxies to localhost over IPv6).
+            ;; :trusted-proxies  ["127.0.0.1" "172.16.0.0/12"]
+            ;; Local HTTP only: browsers drop Secure cookies on plain http (except localhost).
+            :cookie-attrs       {:secure false}}}
