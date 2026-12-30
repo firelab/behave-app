@@ -26,9 +26,9 @@ Prev: [[file:00_index.org][0. Architecture Overview]] | Next: [[file:02_building
 #+BEGIN_SRC bash
   mkdir -p ~/.datomic
   cd ~/.datomic
-  curl -O https://datomic-pro-downloads.s3.amazonaws.com/1.0.7075/datomic-pro-1.0.7075.zip
+  curl -O https://datomic-pro-downloads.s3.amazonaws.com/1.0.7745/datomic-pro-1.0.7745.zip
   unzip *.zip
-  ln -s $PWD/datomic-pro-1.0.7075 $PWD/current
+  ln -s $PWD/datomic-pro-1.0.7745 $PWD/current
   echo 'export PATH="$HOME/.datomic/current/bin:$PATH"' >> ~/.bashrc # Or ~/.zshrc
 #+END_SRC
 

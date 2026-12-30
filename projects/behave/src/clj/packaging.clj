@@ -3,8 +3,7 @@
             [clojure.set             :as set]
             [clojure.spec.alpha      :as spec]
             [clojure.string          :as str]
-            [clojure.tools.build.api :as b]
-            [deps-deploy.deps-deploy :refer [deploy]]))
+            [clojure.tools.build.api :as b]))
 
 ;;==============================
 ;; Specs
@@ -148,7 +147,7 @@
            compile-opts  {}
            java-opts     []
            manifest      {}}
-    :as    params}]
+    :as   params}]
 
   ;; Validate input args
   (assert-required "build-uberjar"
@@ -220,6 +219,8 @@
       (println "CLOJARS_USERNAME and CLOJARS_PASSWORD must be set.")
 
       :else
-      (deploy {:installer      :remote
-               :sign-releases? false
-               :artifact       jar-file-name}))))
+      ;; Resolved here, not in :require: the uberjar build AOT-compiles this
+      ;; namespace, and deps-deploy is only on the :build-uberjar alias.
+      ((requiring-resolve 'deps-deploy.deps-deploy/deploy) {:installer      :remote
+                                                            :sign-releases? false
+                                                            :artifact       jar-file-name}))))

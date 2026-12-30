@@ -2,7 +2,7 @@
              "clojars" {:url "https://clojars.org/repo"}}
 
  :deps    {;; Clojure
-           org.clojure/clojure {:mvn/version "1.10.3"}
+           org.clojure/clojure {:mvn/version "1.12.8"}
 
            ;; Components
            ; sig/<component>     {:local/root "../../components/<component_name>"}
