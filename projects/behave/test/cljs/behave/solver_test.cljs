@@ -488,7 +488,7 @@
     (add-ws-input! ws-uuid "SIGSurface" "setWindAndSpreadOrientationMode" "windAndSpreadOrientationMode" (enums/wind-and-spread-orientation-mode (get row "windAndSpreadOrientationMode")))
     (add-ws-input! ws-uuid "SIGSurface" "setWindSpeed" "windSpeed" (get row "windSpeed") :tk "wind_speed:wind_speed" :unit "mi/h")
     (add-ws-input! ws-uuid "SIGSurface" "setWindHeightInputMode" "windHeightInputMode" (enums/wind-height-input-mode (get row "windHeightInputMode")))
-    (add-ws-input! ws-uuid "SIGSurface" "setWindDirection" "windDirection" (get row "windDirection") :tk "wind_and_slope_are:wind-direction" :unit "deg")
+    (add-ws-input! ws-uuid "SIGSurface" "setWindDirection" "windDirection" (get row "windDirection") :tk "wind_and_slope_are:wind_direction" :unit "deg")
 
     ;; Topo -- row 1 of surface.csv carries slope in Degrees.
     (add-ws-input! ws-uuid "SIGSurface" "setAspect" "aspect" (get row "aspect") :unit "deg")
@@ -522,7 +522,7 @@
     (add-ws-input! ws-uuid "SIGSurface" "setWindAndSpreadOrientationMode" "windAndSpreadOrientationMode" (enums/wind-and-spread-orientation-mode (get row "windAndSpreadOrientationMode")))
     (add-ws-input! ws-uuid "SIGSurface" "setWindSpeed" "windSpeed" (get row "windSpeed") :tk "wind_speed:wind_speed" :unit "mi/h")
     (add-ws-input! ws-uuid "SIGSurface" "setWindHeightInputMode" "windHeightInputMode" (enums/wind-height-input-mode (get row "windHeightInputMode")))
-    (add-ws-input! ws-uuid "SIGSurface" "setWindDirection" "windDirection" (get row "windDirection") :tk "wind_and_slope_are:wind-direction" :unit "deg")
+    (add-ws-input! ws-uuid "SIGSurface" "setWindDirection" "windDirection" (get row "windDirection") :tk "wind_and_slope_are:wind_direction" :unit "deg")
     (add-ws-input! ws-uuid "SIGSurface" "setAspect" "aspect" (get row "aspect") :unit "deg")
     ;; crown.csv carries slope in Percent; convert to degrees.
     (add-ws-input! ws-uuid "SIGSurface" "setSlope" "slope" (slope-degrees (get row "slope")) :unit "deg")

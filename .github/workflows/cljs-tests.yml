@@ -47,4 +47,7 @@ jobs:
         working-directory: projects/behave
         env:
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
-        run: bb test:ci
+        shell: bash  # with pipefail, so a failing suite still fails the step
+        run: |
+          bb test:ci | tee test-ci.log
+          grep -qE '^Ran [1-9][0-9]* tests' test-ci.log || { echo "::error::No tests ran"; exit 1; }

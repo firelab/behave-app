@@ -35,13 +35,18 @@
   test       {:doc  "Run figwheel and open the test host page (/api/test)."
               :task (clojure "-M:figwheel:test-page")}
   test:ci    {:doc  "Run the browser test suite headless (Chrome) and exit with a pass/fail code."
-              :task (clojure "-M:test-ci"
-                             "-m" "figwheel.main"
-                             "-fwo" (pr-str {:launch-js           [(browser/find-browser) "--headless=new" "--disable-gpu" "--repl" :open-url]
-                                             :ring-server-options {:port 9500}
-                                             :open-url            "http://localhost:9500/api/test-headless"})
-                             "-co" "test-headless.cljs.edn"
-                             "-m" "behave.headless-test-runner")}
+              :task (do
+                      ;; Without a config.edn (git ignores it) the test page can't load,
+                      ;; and figwheel exits 0 without running any test.
+                      (when-not (fs/exists? "resources/config.edn")
+                        (fs/copy "resources/config.ci.edn" "resources/config.edn"))
+                      (clojure "-M:test-ci"
+                               "-m" "figwheel.main"
+                               "-fwo" (pr-str {:launch-js           [(browser/find-browser) "--headless=new" "--disable-gpu" "--repl" :open-url]
+                                               :ring-server-options {:port 9500}
+                                               :open-url            "http://localhost:9500/api/test-headless"})
+                               "-co" "test-headless.cljs.edn"
+                               "-m" "behave.headless-test-runner"))}
   uber       (clojure "-X:build-uberjar")
   pull       (do
                (shell "git pull")

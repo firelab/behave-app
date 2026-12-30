@@ -134,8 +134,9 @@
 
         (is (= outputs
                {:output/group-variable-uuid output-uuid
-                :output/enabled?            enabled?})
-            "first output should be what we've passed in the event vector")))))
+                :output/enabled?            enabled?
+                :output/implicit?           false})
+            "first output should be what we've passed in the event vector, and not implicit")))))
 
 (deftest upsert-output-already-existing-uuid-test
   (testing "already existing output-uuid in worksheet"
