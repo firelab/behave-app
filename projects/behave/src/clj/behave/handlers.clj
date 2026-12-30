@@ -6,12 +6,16 @@
             [behave.save                       :refer [save-handler]]
             [behave.sync                       :refer [sync-handler]]
             [behave.views                      :refer [render-headless-tests-page render-page render-tests-page]]
+            [behave.visitor.core               :as visitor]
+            [behave.visitor.handlers           :as visitor-handlers]
+            [behave.visitor.token              :refer [wrap-visitor]]
             [bidi.bidi                         :refer [match-route]]
             [clojure.core.async                :refer [<! alts! chan go-loop put! timeout]]
             [clojure.edn                       :as edn]
             [clojure.string                    :as str]
             [config.interface                  :refer [get-config]]
-            [logging.interface                 :as l :refer [log-str]]
+            [datom-store.visitor.storage       :as vs]
+            [logging.interface                 :as l :refer [exception-classes log-str request-summary]]
             [ring.middleware.content-type      :refer [wrap-content-type]]
             [ring.middleware.keyword-params    :refer [wrap-keyword-params]]
             [ring.middleware.multipart-params  :refer [wrap-multipart-params]]
@@ -19,6 +23,7 @@
             [ring.middleware.resource          :refer [wrap-resource]]
             [ring.util.codec                   :refer [url-decode]]
             [ring.util.response                :refer [not-found]]
+            [server.interface                  :refer [capped-store wrap-body-limit]]
             [transport.interface               :refer [->clj mime->type]]))
 
 ;;; Constants
@@ -71,9 +76,12 @@
 ;;; Handlers
 
 (defn- close-handler
+  "The desktop app's shutdown counter. Not on the website: in per-visitor
+  mode it is 404, so no visitor can count the server down."
   [{:keys [params]}]
   (log-str "Got /close request:" params)
-  (if (= (get-config :server :mode) "prod")
+  (if (and (= (get-config :server :mode) "prod")
+           (not (visitor/per-visitor?)))
     (let [{:keys [cancel]} params]
       (cond
         cancel
@@ -97,7 +105,7 @@
 
 (defn- routing-handler [{:keys [uri] :as request}]
   (let [next-handler (cond
-                       (bad-uri? uri)                         (not-found "404 Not Found")
+                       (bad-uri? uri)                         (constantly (not-found "404 Not Found"))
                        (str/starts-with? uri "/api/init")     #'init-handler
                        (str/starts-with? uri "/api/vms-sync") #'vms-sync-handler
                        (str/starts-with? uri "/api/sync")     #'sync-handler
@@ -112,7 +120,7 @@
                        #'render-tests-page
                        (str/starts-with? uri "/api/close")    #'close-handler
                        (match-route routes uri)              (render-page (match-route routes uri))
-                       :else                                 (not-found "404 Not Found"))]
+                       :else                                 (constantly (not-found "404 Not Found")))]
     (next-handler request)))
 
 (defn- wrap-query-params [handler]
@@ -141,16 +149,21 @@
                     :content-type (get headers "content-type")
                     :accept       (get headers "accept")))))
 
-(defn- wrap-exceptions [handler]
+(defn- wrap-exceptions
+  "Answers an unhandled exception with a generic 500 and a reference id. The
+  log gets the same id, the exception classes and the stack frames, but never
+  the message, which can quote worksheet values or internals."
+  [handler]
   (fn [request]
     (try
       (handler request)
       (catch Exception e
-        (let [{:keys [via cause trace]} (Throwable->map e)]
-          (log-str "Error: " cause "via" via)
-          (log-str request)
-          (log-str trace)
-          {:status 503 :body cause})))))
+        (let [ref-id (str (random-uuid))]
+          (log-str "Error" ref-id (exception-classes e) (request-summary request))
+          (log-str (:trace (Throwable->map e)))
+          {:status  500
+           :headers {"Content-Type" "text/plain; charset=utf-8"}
+           :body    (str "Internal server error (reference " ref-id ")")})))))
 
 (defn- reloadable-clj-files
   "Creates a list of files that can be fed to the ring-wrap-reload interceptor."
@@ -167,6 +180,19 @@
       [(str/replace path #"/projects/.*" "/components")
        (str/replace path #"/projects/.*" "/bases")
        (str/replace path ns-file "")])))
+
+(defn- wrap-multipart
+  "Ring's multipart params on the desktop, exactly as before. In per-visitor
+  mode, uploads go to private, size-capped files instead (see
+  [[capped-store]])."
+  [handler]
+  (let [desktop (wrap-multipart-params handler)
+        website (wrap-multipart-params handler {:store (capped-store #(vs/ensure-temp-dir! (:data-dir (visitor/config)))
+                                                                     visitor-handlers/max-bytes)})]
+    (fn [request]
+      (if (visitor/per-visitor?)
+        (website request)
+        (desktop request)))))
 
 (defn- optional-middleware [handler mw use?]
   (if use?
@@ -189,9 +215,11 @@
       wrap-keyword-params
       wrap-query-params
       wrap-req-content-type+accept
+      (wrap-visitor visitor/token-opts)
+      (wrap-body-limit #(when (visitor/per-visitor?) (visitor-handlers/max-bytes)))
       (optional-middleware #(wrap-resource % "public" {:allow-symlinks? true}) (not cef?))
       (optional-middleware #(wrap-content-type % {:mime-types {"wasm" "application/wasm"}}) (not cef?))
-      (optional-middleware wrap-multipart-params (not cef?))
+      (optional-middleware wrap-multipart (not cef?))
       wrap-exceptions
       (optional-middleware #(wrap-reload % {:dirs (reloadable-clj-files)}) reload?)))
 

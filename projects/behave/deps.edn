@@ -25,6 +25,9 @@
              com.fasterxml.jackson.core/jackson-databind              {:mvn/version "2.18.11"}
              com.fasterxml.jackson.dataformat/jackson-dataformat-cbor  {:mvn/version "2.18.11"}
              com.fasterxml.jackson.dataformat/jackson-dataformat-smile {:mvn/version "2.18.11"}
+             org.bouncycastle/bcprov-jdk18on                          {:mvn/version "1.87"}
+             org.bouncycastle/bcpkix-jdk18on                          {:mvn/version "1.87"}
+             org.bouncycastle/bcutil-jdk18on                          {:mvn/version "1.87"}
              org.postgresql/postgresql                                {:mvn/version "42.7.12"}
              clj-commons/clj-yaml                                     {:mvn/version "1.0.29"}
              com.sun.mail/jakarta.mail                                {:mvn/version "1.6.8"}
@@ -72,8 +75,10 @@
              sig/dom-utils                 {:local/root "../../components/dom_utils"}
              sig/ds-schema-utils           {:local/root "../../components/ds_schema_utils"}
              sig/jcef                      {:local/root "../../components/jcef"}
+             sig/jwt                       {:local/root "../../components/jwt"}
              sig/map-utils                 {:local/root "../../components/map_utils"}
              sig/number-utils              {:local/root "../../components/number_utils"}
+             sig/rate-limit                {:local/root "../../components/rate_limit"}
              sig/logging                   {:local/root "../../components/logging"}
              sig/markdown2hiccup           {:local/root "../../components/markdown2hiccup"}
              sig/server                    {:local/root "../../components/server"}

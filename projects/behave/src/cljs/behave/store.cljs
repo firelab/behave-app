@@ -26,6 +26,11 @@
 
 ;;; Helpers
 
+(def ^:private csrf-headers
+  "Sent on every state-changing request. The website refuses POSTs without
+  it (see behave.visitor.handlers/csrf-ok?); the desktop app ignores it."
+  {"X-Requested-With" "XMLHttpRequest"})
+
 (defn- txs [datoms]
   (into #{} (map #(nth % 3) datoms)))
 
@@ -58,6 +63,7 @@
     (ajax-request {:uri             "/api/sync"
                    :params          {:tx-data @batch}
                    :method          :post
+                   :headers         csrf-headers
                    :handler         sync-tx-data-handler
                    :format          (edn-request-format)
                    :response-format {:description  "EDN"
@@ -118,6 +124,7 @@
                  :params          {:ws-uuid   ws-uuid
                                    :file-name file-name}
                  :method          :post
+                 :headers         csrf-headers
                  :handler         (partial save-worksheet-handler file-name)
                  :format          (edn-request-format)
                  :response-format {:description  "ArrayBuffer"
@@ -145,6 +152,7 @@
     (ajax-request {:uri             "/api/open"
                    :body            form-data
                    :method          :post
+                   :headers         csrf-headers
                    :handler         (partial open-worksheet-handler (.-name file))
                    :response-format {:description  "ArrayBuffer"
                                      :type         :arraybuffer
