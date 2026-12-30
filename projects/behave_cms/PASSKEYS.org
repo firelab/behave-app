@@ -1,6 +1,6 @@
 #+TITLE: CMS Passkeys (WebAuthn) Design
 #+AUTHOR: RJ Sheperd
-#+STATUS: Prototype on branch =rj-cms-passkeys=, integrated with the authenticator-app work on =rj-cms-mfa= (TOTP_PLAN.org). Not reviewed, not deployed.
+#+STATUS: Prototype on branch =rj-cms-passkeys=, integrated with the authenticator-app work on =rj-cms-mfa=. Not reviewed, not deployed.
 
 * Summary
 
@@ -47,7 +47,7 @@ party does not trust authenticator models.
 - Passkeys are shown on the Security page (=/security=), with Remove for each.
   Adding one is the "Add passkey" menu item, or the button on that page. After
   adding, the list reloads.
-- The super-admin reset (TOTP_PLAN 5.3) also removes every passkey the user has.
+- The super-admin reset also removes every passkey the user has.
   The password is not changed by it.
 - Recovery: a user with an app enrolled gets ten recovery codes. A user who has
   only passkeys has no recovery code. Offering one to them is still open (Q10).

@@ -3,8 +3,7 @@
 * Per-visitor worksheets (website mode)
 The desktop app keeps every worksheet in one SQLite database. On the website
 each visitor instead gets their own short-lived database, identified by an
-anonymous signed cookie. See =UNIQUE_DB_PER_USER_PLAN.org= at the repo root
-for the design.
+anonymous signed cookie.
 
 In short: no login. A visitor's first change creates their own database
 and a 24-hour cookie naming it; every later change extends both by 24
