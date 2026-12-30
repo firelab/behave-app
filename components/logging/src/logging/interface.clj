@@ -1,5 +1,6 @@
 (ns logging.interface
-  (:require [logging.core :as core]))
+  (:require [logging.core    :as core]
+            [logging.request :as request]))
 
 (def ^{:argslist '([config])
        :doc      "Starts triangulum logging service with configuration.
@@ -28,3 +29,19 @@
     - :pprint        [bool] (Default: false) - Pretty print data.
     - :force-stdout  [bool] (Default: false) - Display log message to stdout as well."}
   log core/log)
+
+(def ^{:argslist '([data])
+       :doc      "Replaces the value of every private key (passwords, codes, tokens,
+            cookies, authorization headers) in `data`, at any depth, with
+            \"[REDACTED]\". Keys match as keywords or strings, ignoring case."}
+  redact core/redact)
+
+(def ^{:arglists '([request])
+       :doc      "A loggable description of ring `request`: its URI, method, the
+            names (not values) of its params, and its declared body size."}
+  request-summary request/summary)
+
+(def ^{:arglists '([e])
+       :doc      "A loggable description of exception `e`: the classes in its cause
+            chain, never their messages, which can quote user data."}
+  exception-classes request/exception-classes)

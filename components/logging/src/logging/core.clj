@@ -14,12 +14,14 @@
   absolute path on your filesystem. The logger will keep the 10 most recent logs
   (where a new log is created every day at midnight). To stop the logging server
   set path to \"\"."
-  (:import [java.text SimpleDateFormat]
-           [java.util Date]
-           [java.io File]
-           [java.lang Thread Thread$UncaughtExceptionHandler])
+  (:import [java.io File]
+           [java.lang Thread Thread$UncaughtExceptionHandler]
+           [java.text SimpleDateFormat]
+           [java.util Date])
   (:require [clojure.java.io :as io]
             [clojure.pprint  :as pp]
+            [clojure.string  :as str]
+            [clojure.walk    :as walk]
             [logging.runtime :refer [get-system-information]]))
 
 (defonce ^:private synchronized-log-writer (agent nil))
@@ -30,13 +32,32 @@
 (defn- max-length [string length]
   (subs string 0 (min length (count string))))
 
+(def ^:private private-keys
+  #{"auth-token" "authorization" "code" "cookie" "new-password" "otpauth-uri"
+    "password" "re-password" "recovery-codes" "reset-key" "secret" "secret-token"
+    "set-cookie" "token"})
+
+(defn- private-key? [k]
+  (and (or (keyword? k) (string? k))
+       (contains? private-keys (str/lower-case (name k)))))
+
+(defn- redact-map [m]
+  (reduce-kv (fn [acc k _] (if (private-key? k) (assoc acc k "[REDACTED]") acc)) m m))
+
+(defn redact
+  "Replaces the value of every private key (passwords, codes, tokens, cookies,
+  authorization headers) in `data`, at any depth, with \"[REDACTED]\". Keys
+  match as keywords or strings, ignoring case."
+  [data]
+  (walk/postwalk #(if (map? %) (redact-map %) %) data))
+
 (defn log
   "Synchronously create a log entry. Logs will got to standard out as default.
    A log file location can be specified with set-log-path!.
 
    Default options are {:newline? true :pprint? false :force-stdout? false}"
   [data & {:keys [newline? pprint? force-stdout? truncate?]
-           :or {newline? true pprint? false force-stdout? false truncate? true}}]
+           :or   {newline? true pprint? false force-stdout? false truncate? true}}]
   (let [timestamp    (.format (SimpleDateFormat. "MM/dd HH:mm:ss") (Date.))
         log-filename (str (.format (SimpleDateFormat. "YYYY-MM-dd") (Date.)) ".log")
         max-data     (if truncate? (max-length data 500) data)
@@ -109,7 +130,7 @@
 (defn start-logging!
   "Begins the logging service."
   [{:keys [log-dir log-memory-interval capture-std-err]
-                       :or   {log-dir ""}}]
+    :or   {log-dir ""}}]
   (log-str "Starting Logging Service!")
   (set-log-path! log-dir)
   (when (and log-memory-interval (nil? @memory-logging))
