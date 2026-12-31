@@ -1,0 +1,305 @@
+* VM setup
+
+=setup.yml= prepares an AD-joined Ubuntu 26.04 VM for Behave:
+
+1. installs all available updates (it says if a reboot is needed, but doesn't reboot);
+2. installs Docker and Compose from Ubuntu's packages;
+3. installs nginx on the host, with the Behave and CMS sites, a blue/green switch,
+   and a "being updated" page for when an app isn't answering;
+4. prepares the AD account =sig-app= to run the app: home directory, =docker= group, =/opt/behave=.
+
+** Getting Ansible
+
+With Nix, open a shell that has it (nothing is installed; =exit= leaves it), and
+run every =ansible= command below in that shell:
+#+begin_src sh
+nix-shell -p ansible             # add sshpass if you use -k
+#+end_src
+
+Ansible 2.22 prints values from a vault file as =$REDACTED$=, even common ones
+like =behave=. Only the output is changed.
+
+** Running it
+
+Needs Ansible, and =sshpass= for =-k=. Connect with =ssh HOST= once first, to accept the host key.
+
+#+begin_src sh
+cd deploy/ansible
+ansible-playbook -i HOST, setup.yml -e env=dev -k -K
+#+end_src
+
+=env= is =dev=, =staging= or =prod= and picks the hostnames. The comma after the host name is required. =-k= asks for your AD password; press
+Enter at the sudo prompt to use the same one. It is safe to run again, but
+updating Docker restarts the containers. To change only nginx's files, add
+=--tags nginx=.
+
+** Deploying a version: =deploy.yml=
+
+Sends images built on your Mac to a VM that =setup.yml= prepared, and switches
+to them with =scripts/blue-green.sh=. The images are in
+=~/behave_backups/images/TAG/= with a =SHA256SUMS= file (=-e images_dir=DIR= for
+elsewhere); =TAG= is the first 8 characters of the commit they were built from.
+
+Once per VM, write its settings and encrypt them. Git ignores =*.vault.yml=;
+keep the file and its password in the password manager.
+#+begin_src sh
+cp settings.example.yml dev.vault.yml    # then fill it in
+ansible-vault encrypt dev.vault.yml
+#+end_src
+
+Then, for each version (=-J= asks for the vault password):
+#+begin_src sh
+ansible-playbook -i HOST, deploy.yml -e tag=TAG -e @dev.vault.yml -J -k -K
+# the first time, to start from a copy of a database, add:
+#   -e dump=/full/path/to/datomic.dump
+#+end_src
+
+If the VM asks for a code as well as a password, sign in once and share that
+connection. Leave out =-k=:
+#+begin_src sh
+ssh -M -S ~/.ssh/cm-HOST HOST            # leave this open in another terminal
+ansible-playbook -i HOST, deploy.yml --ssh-common-args "-o ControlPath=~/.ssh/cm-HOST" \
+  -e tag=TAG -e @dev.vault.yml -J -K
+#+end_src
+
+Mail can be left empty at first: Behave works, but the CMS can't email sign-in
+codes or password links until it is filled in and deployed again. Until then, a
+super-admin gets them from =sudo scripts/admin-sign-in.sh= on the VM.
+
+What it does:
+- Checks the settings, the image checksums and the VM before changing anything.
+- Takes the Compose files from commit =TAG= in this repository, not from your
+  working copy, so they match the images.
+- Makes the VM's own keys the first time and never replaces them. Back up
+  =/opt/behave/deploy/keys=: without =totp-key= every enrolled app stops working.
+- Backs up the database to =/opt/behave/backups= before every deploy after the
+  first. Nothing deletes old backups or old images: clear them out now and then.
+- Starts the new version on the idle colour and switches to it once it is
+  healthy; see [[*What a deploy does][What a deploy does]]. To go back, deploy the old tag again; if its
+  images are gone from =images_dir=, use =scripts/blue-green.sh OLD_TAG= on the VM.
+- Refuses =-e dump= once the VM has had a deploy.
+
+It does not upgrade a running Postgres or Datomic, because =blue-green.sh= leaves
+them alone. After a deploy that changes their version, on the VM (short outage):
+=cd /opt/behave/deploy && sudo COMPOSE_FILE=compose.data.yml docker compose up -d --wait=
+
+The VM needs internet access the first time, to download Postgres.
+
+** What a deploy does
+
+=scripts/blue-green.sh TAG= starts the new version on the idle colour while the
+old one serves, checks it, and switches nginx to it. The CMS switches without
+a gap. Behave is down for a few seconds, because of its worksheet database:
+
+- Every visitor shares one worksheet database, =db.sqlite= on the
+  =behave-app-data= volume. Each Behave keeps it in memory, so two that both
+  write it would lose each other's changes.
+- The new Behave starts next to the old one. Starting only reads the file, and
+  nothing sends the new one a request until the switch.
+- Then the old Behave is stopped, the file is copied to
+  =/opt/behave/backups/before-TAG-TIME.sqlite=, the new Behave reads the file
+  again, and nginx switches. Until then nginx answers 503 with a page that
+  says the site is being updated and reloads itself. A worksheet change sent
+  in that gap gets the 503 too, and isn't saved.
+- In tests the gap was about 1 second, and about 4 when the switch failed and
+  the old Behave had to start again. It grows with the size of the database.
+
+A layout published from the CMS is kept across the deploy (see [[file:../README.org][../README.org]],
+"Published layouts"). When the new version's CMS migrations changed the VMS,
+the message says to press Publish.
+
+** When a deploy fails
+
+The new CMS migrates its database before it gets any visitors, so
+=blue-green.sh=:
+
+1. saves that database first, as =/opt/behave/backups/before-TAG-TIME.dump=
+   (no snapshot, no deploy);
+2. if the new version fails, keeps the old one live. If the old Behave was
+   already stopped, it is started again first: it reads the worksheet database
+   as it is, with every change that was saved;
+3. if the new CMS had started, saves the current state as
+   =failed-TAG-TIME.dump=, then puts the snapshot back. The CMS is down for
+   about half a minute.
+
+Edits made in the CMS during a failed deploy are only in =failed-TAG-TIME.dump=.
+The new version's log is =failed-TAG-TIME.log=. The restore is one transaction:
+if it fails, the database stays as it was and the message says ACTION NEEDED.
+The worksheet database is never put back: a new version doesn't change what is
+in it. Its copy is there in case you need it: stop Behave, copy the file over
+=db.sqlite= on the volume, start Behave.
+
+With =MATTERMOST_WEBHOOK_URL= in the settings, every outcome is posted there.
+Going back to an old version later does not put either database back.
+
+If the VM goes down in the moment between stopping the old Behave and the
+switch, Behave stays stopped and nginx shows the "being updated" page: run
+=sudo scripts/blue-green.sh TAG= again.
+
+** Automatic deploys
+
+With =auto_deploy_branch= set, =behave-deploy= looks at that branch on GitHub
+every 2 minutes, and deploys the commit it points at once
+=.github/workflows/server-images.yml= has built and signed its images. Nobody
+needs to log in, and GitHub has no access to the VM.
+
+| VM      | Branch  | Moves when                                       |
+|---------+---------+--------------------------------------------------|
+| dev     | main    | a pull request is merged                         |
+| staging | staging | =git push origin COMMIT:staging= (COMMIT on main) |
+| prod    | prod    | =git push origin COMMIT:prod= (COMMIT on main)    |
+
+- Nothing is unpacked or run until all three images have a signature made by that
+  workflow, on main, for exactly that commit. Otherwise it waits, and posts to
+  Mattermost once: after an hour, or straight away if a signature is wrong.
+- Then =blue-green.sh= deploys it; see [[*What a deploy does][What a deploy does]] and
+  [[*When a deploy fails][When a deploy fails]]. After a failure the Compose files go back to the
+  live version's too.
+- Each commit is tried once. To try again, push a new commit, or
+  =sudo rm /var/lib/behave-deploy/tried=. After going back to an old version by
+  hand, it stays there until the branch moves.
+- New settings: run =deploy.yml= with them before merging a commit that needs them.
+- It keeps the 3 newest versions' images. It doesn't delete database snapshots.
+- The packages on GHCR must be public: the VM has no GitHub login.
+
+#+begin_src sh
+# set it up, or turn it off (auto_deploy_branch: ""), without a deploy
+ansible-playbook -i HOST, deploy.yml --tags auto-deploy -e @dev.vault.yml -J -k -K
+# on the VM
+sudo systemctl start behave-deploy && sudo journalctl -u behave-deploy -n 40
+sudo systemctl disable --now behave-deploy.timer   # pause it
+#+end_src
+
+=files/sigstore-trusted-root.json= holds the public keys signatures are checked
+against (Sigstore's, as of 2026-12-18). If correct signatures start being
+refused, Sigstore may have new ones: run =cosign initialize= on your machine, copy
+=~/.sigstore/root/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json= over it,
+review the change, and run the command above.
+
+** Daily backups
+
+=deploy.yml= also installs =behave-backup=, run by a systemd timer every day at
+07:00 UTC (=backup_time=), and runs it once at the end of each deploy. It writes
+three files to =/opt/behave/backups/daily=, named after the inventory host:
+=HOST-datomic-DATE.dump=, =HOST-cms-files-DATE.tar.gz= (files uploaded to the
+CMS) and =HOST-worksheets-DATE.sqlite= (the worksheet database). The newest 14
+of each are kept (=backup_keep=).
+
+The worksheet database is copied while Behave runs, with SQLite's own backup
+command, which gives one consistent state; the copy is checked before it is
+kept. To restore one: stop the live Behave container, copy the file over
+=db.sqlite= in =/var/lib/docker/volumes/behave-app-data/_data= (owner 10001),
+and start the container.
+
+With =backup_ftp= filled in in the vault file, it also uploads them by FTP and
+keeps the newest 14 there. It insists on TLS, checks the uploaded sizes, and
+deletes old backups only after today's are stored. It only ever deletes files
+with its own host name and exactly that name pattern.
+
+#+begin_src sh
+# after changing backup_ftp: set up the backup only, without a deploy
+ansible-playbook -i HOST, deploy.yml --tags backup -e tag=TAG -e @dev.vault.yml -J -k -K
+# on the VM
+systemctl list-timers behave-backup.timer
+sudo systemctl start behave-backup && sudo journalctl -u behave-backup -n 20
+# restore: stop the apps first (the script says how)
+cd /opt/behave/deploy && sudo COMPOSE_FILE=compose.data.yml scripts/restore-datomic.sh FILE.dump
+#+end_src
+
+- It follows =operations/tools/run-backup.clj= in dev-docs, which can't be used
+  as it is: it needs Babashka and a Postgres on the host.
+- The keys in =/opt/behave/deploy/keys= and the settings aren't in the backups.
+- The layout Behave last got from the CMS isn't either: press Publish again.
+- Nobody is told when a backup fails; it shows in =systemctl --failed=.
+- The files aren't encrypted, and hold password hashes.
+
+** Upgrading a server that is already running
+
+For a VM that runs an earlier version, and for production.
+
+Before:
+1. *Mail must work.* From this version on, the CMS wants a new password from
+   everyone who had an account: at their first sign-in each user chooses
+   "Forgot password" and gets a link by email. So fill in =SMTP_*= in the
+   vault file first, and tell the users. Without mail, only a super-admin can
+   get in, with =sudo scripts/admin-sign-in.sh= on the VM.
+2. *The build key.* Desktop builds and Cucumber on =main= download the layout
+   from the CMS that the =VMS_URL= secret names, signed with the build key
+   (=../README.org=, "The build key"). That CMS accepts the key only once it
+   runs this version, so upgrade it before those builds are needed; until
+   then they stop at the download with "refused the key".
+
+Then:
+#+begin_src sh
+# once: the "being updated" page (without it the gap shows nginx's own 502)
+ansible-playbook -i HOST, setup.yml --tags nginx -e env=dev -k -K
+# the new version, the new daily backup, and sqlite3 for it
+ansible-playbook -i HOST, deploy.yml -e tag=TAG -e @dev.vault.yml -J -k -K
+#+end_src
+With automatic deploys the VM takes the new version by itself; run
+=deploy.yml= as above anyway, once, for the backup (or with =--tags backup=).
+
+After:
+- The VM's keys are kept, and no new one is needed.
+- Behave shows the shared worksheet database, which starts empty. Files that
+  an earlier version left on the =behave-app-data= volume are not read and
+  not deleted.
+- To go back to the earlier version, deploy its tag with =deploy.yml=, which
+  uses that version's own files. A version from before the shared worksheet
+  database needs every key file it was set up with still in =deploy/keys=;
+  =scripts/blue-green.sh OLD_TAG= alone can't start it, and leaves the
+  current version live.
+
+For production the steps are the same with =-e env=prod= and its own vault
+file. On a new VM: =setup.yml=, then =deploy.yml= with =-e dump== and the
+database to start from, then =scripts/create-admin.sh= if that database has
+no super-admin, then =auto_deploy_branch: prod=.
+
+** Switching between blue and green
+
+Each colour's containers publish on fixed local ports (=colours= in =setup.yml=):
+
+|       | Behave         | CMS            |
+|-------+----------------+----------------|
+| blue  | 127.0.0.1:8081 | 127.0.0.1:8082 |
+| green | 127.0.0.1:8181 | 127.0.0.1:8182 |
+
+Blue is live after the first run. =scripts/blue-green.sh= does the switch,
+and =setup.yml= keeps the live colour when it runs again. Don't switch by
+hand with both colours running: both Behaves would write the worksheet
+database.
+
+#+begin_src sh
+readlink /etc/nginx/behave/active.conf   # which one is live
+#+end_src
+
+** Certificate
+
+Both sites use the =*.sig-gis.com= certificate. Copy it onto the VM before the
+first run (=tls_cert= and =tls_key= in =setup.yml=):
+
+- =/etc/ssl/STAR_sig-gis_com.all.crt=: the certificate, then its intermediates
+- =/etc/ssl/private/STAR_sig-gis_com.key=: owned by root, mode 0600
+
+The playbook stops if either is missing, and =nginx -t= stops it if they don't match.
+
+** nginx
+
+- TLS 1.3 uses hybrid post-quantum key exchange (=X25519MLKEM768=). TLS 1.2 is
+  still allowed for old clients; the access log's =tls== and =group== show who uses it.
+- The CMS sites are reachable from anywhere; only the CMS's own sign-in protects them.
+- Names other than the Behave and CMS sites get no certificate and no answer.
+- Shared settings and security headers are in =/etc/nginx/behave/site.conf=.
+
+** Good to know
+
+
+- Until the app is deployed, nginx answers 503 with the "being updated" page.
+- Two copies of Behave must not write the same worksheet database: never start
+  a second one on the =behave-app-data= volume by hand. CMS migrations must
+  work with both versions while they overlap.
+
+- Membership of the =docker= group is equivalent to root.
+- Docker's published ports bypass ufw. Publish on =127.0.0.1= only and let nginx face the network.
+- Not included in =setup.yml=: SSH changes, firewall rules (80 and 443 must be open), 2FA
+  or copying the certificate.

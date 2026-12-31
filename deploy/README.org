@@ -1,0 +1,361 @@
+#+TITLE: Behave web stack in Docker
+#+AUTHOR: RJ Sheperd
+
+This directory builds the Behave website and the CMS from source and runs
+them, with their databases, in Docker. There are two ways to run it:
+
+- on one machine with =docker compose= (below), for development and tests;
+- on a server, where =ansible/= sets up the VM and =scripts/blue-green.sh=
+  deploys each version next to the live one. See [[file:ansible/README.org][ansible/README.org]].
+
+* Contents
+| Path                                        | What it is                                                       |
+|---------------------------------------------+------------------------------------------------------------------|
+| =docker-compose.yml=                        | The whole stack on one machine                                   |
+| =compose.data.yml=, =compose.app.yml=       | The same services split for a server: databases, and one colour of the apps |
+| =.env.example=                              | Every setting; copy to =.env= (gitignored)                       |
+| =app.Dockerfile= (+ =.dockerignore=)        | Multi-stage build of the =behave= and =behave-cms= images        |
+| =app/entrypoint.sh=, =app/*.edn.tmpl=       | Renders =config.edn= from the environment and starts the JVM     |
+| =app/behave-build-1.pub=                    | Public half of the [[*The build key][build key]]                                   |
+| =datomic/=                                  | Datomic Pro 1.0.7745 transactor/console image (checksum-pinned)  |
+| =postgres/initdb/10-datomic.sh=             | Creates the =datomic= role, database and =datomic_kvs= table     |
+| =nginx/templates/behave.conf.template=      | TLS and host-based routing for =docker-compose.yml=              |
+| =ci/=                                       | Builds, scans and announces the images ([[*Image builds][Image builds]])           |
+| =ansible/=                                  | VM setup, deploys, daily backups, automatic deploys              |
+| =scripts/blue-green.sh=                     | Deploys one version on a server                                  |
+| =scripts/dev-cert.sh=                       | Self-signed certificate for local use                            |
+| =scripts/console-password.sh=               | Basic-auth login for the Datomic console                         |
+| =scripts/backup-datomic.sh=                 | =pg_dump -Fc= of Datomic's storage (same format as =bb dump=)    |
+| =scripts/restore-datomic.sh=                | Restores Datomic from a pg_dumpall, =.dump= or =.sql= file       |
+| =scripts/scrub-users.sh=, =scrub_users.clj= | Copy of a Datomic backup with every CMS user removed             |
+| =scripts/create-admin.sh=                   | Adds the first CMS super-admin (once per database)               |
+| =scripts/admin-sign-in.sh=                  | Signs a super-admin in while there is no email                   |
+| =scripts/synthetic_cms_seed.clj=            | *Test only*: an empty CMS database for smoke tests               |
+
+* Architecture
+
+#+begin_example
+                 host :443 / :80  (local default :8443 / :8080)
+                          |
+                    +-----------+
+                    |   nginx   |  TLS, http->https, Host-based routing
+                    +-----------+
+       BEHAVE_HOSTNAMES |        | CMS_HOSTNAMES       | CONSOLE_HOSTNAME (basic auth)
+                +--------+   +------------+   +-----------------+
+                | behave |<->| behave-cms |   | datomic-console | (profile "console")
+                +--------+   +------------+   +-----------------+
+   SQLite worksheets  download,   | Datomic peer         |
+   (behave-data vol)  Publish     v                      v
+                         +--------------------+
+                         | datomic-transactor |  Datomic Pro 1.0.7745
+                         +--------------------+
+                                  | SQL storage (table datomic_kvs)
+                            +------------+
+                            |  postgres  |  18.7 (pgdata vol)
+                            +------------+
+   network "frontend": nginx, behave, behave-cms, console
+   network "backend" (internal, no route out): postgres, transactor, behave-cms, console
+#+end_example
+
+| Service              | Image                                  | Data                        |
+|----------------------+----------------------------------------+-----------------------------|
+| =nginx=              | =nginx:1.30.9-alpine= (digest-pinned)  | certificates (bind mount)   |
+| =behave=             | =behave-docker-behave=                 | =behave-data=               |
+| =behave-cms=         | =behave-docker-behave-cms=             | =cms-data=                  |
+| =datomic-transactor= | =behave-docker-datomic:1.0.7745=       | none (its state is in postgres) |
+| =datomic-console=    | same image, =console= command          | none                        |
+| =postgres=           | =postgres:18.7-trixie= (digest-pinned) | =pgdata=                    |
+
+Only nginx publishes ports. Every app container runs as a non-root user
+(=sig-app= / =datomic=, uid 10001) on a read-only root filesystem with all
+capabilities dropped, and restarts unless it was stopped. On a server, nginx
+runs on the host instead and the apps publish on =127.0.0.1= only.
+
+- Only the CMS uses Datomic. Its storage is one table in Postgres; PostGIS is
+  not needed.
+- Behave keeps worksheets in a SQLite file (DataScript with
+  =datascript-storage-sql=) and serves the VMS from =public/layout.msgpack=.
+- The WASM library is not built here: =behave-min.js= and =behave-min.wasm=
+  are committed in =projects/behave/resources/public/js/=.
+- The jars are built with Java 17, like the release workflow, and run on a
+  Java 21 JRE.
+
+** Hostnames
+nginx routes by =Host=; the lists are space-separated.
+| Variable           | Default                                                              | Goes to      |
+|--------------------+----------------------------------------------------------------------+--------------|
+| =BEHAVE_HOSTNAMES= | =behave.sig-gis.com behave-classroom.sig-gis.com behave.localhost=   | =behave=     |
+| =CMS_HOSTNAMES=    | =firelab.sig-gis.com vms.localhost=                                  | =behave-cms= |
+| =CONSOLE_HOSTNAME= | =datomic.localhost=                                                  | the console  |
+Unknown names fall through to Behave. =CMS_SITE_URL= is the address in the
+CMS's emails.
+
+Behave and the CMS talk to each other over the =frontend= network, never
+through nginx: Behave downloads from =http://behave-cms:8080=, and the CMS's
+Publish button calls =http://behave:8080/api/vms-sync=. nginx answers 404 for
+=/api/vms-sync=, so nobody outside can call it.
+
+* Build and run (local)
+Run everything from this directory. Requires Docker with Compose v2.
+
+#+begin_src sh
+cp .env.example .env            # then replace every "change-me" (openssl rand -hex 24)
+../scripts/gen-jwt-keys.sh keys # this stack's own keys, in keys/ (gitignored)
+scripts/dev-cert.sh             # self-signed certificate in nginx/certs/ (gitignored)
+docker compose up -d --build    # the first build takes several minutes
+docker compose ps               # all services "(healthy)"
+#+end_src
+
+Then open https://behave.localhost:8443/ (Behave7) and
+https://vms.localhost:8443/ (CMS), and accept the self-signed certificate.
+
+*The CMS will not start on an empty Datomic database*: at start-up it runs
+every pending migration from =projects/behave_cms/resources/migrations=, and
+some of them assume a populated VMS. So restore real data first (see
+[[*Moving data in][Moving data in]]) or, for a smoke test only, seed an empty database:
+
+#+begin_src sh
+docker compose up -d --wait datomic-transactor
+docker compose run --rm --no-deps -T -v ./scripts:/scripts:ro --entrypoint java \
+  behave-cms -cp /app/resources:/app/app.jar clojure.main /scripts/synthetic_cms_seed.clj seed
+docker compose up -d --wait
+#+end_src
+
+The seed has the current schema and marks every migration as applied. It
+holds no VMS content: a Behave published from it gets an empty layout.
+
+Optional Datomic console, behind basic auth at =CONSOLE_HOSTNAME=:
+#+begin_src sh
+scripts/console-password.sh admin
+docker compose --profile console up -d datomic-console
+#+end_src
+
+** How the images are built
+=app.Dockerfile= (context: the repository root) follows the release workflow:
+1. =deps-files= / =deps=: only the =deps.edn= files are copied and every
+   Maven and git dependency is fetched. This layer is rebuilt only when a
+   =deps.edn= changes, and nothing is fetched when a container starts.
+2. =build-behave=: =clojure -M:compile-cljs= then =clojure -X:build-uberjar=,
+   with =config.standalone.edn= copied to =config.edn= as =jar-only.yml= does
+   (compiling needs one).
+3. =build-behave-cms=: the same two steps for the CMS.
+4. =behave= / =behave-cms=: a Java 21 JRE, the jar and the entrypoint.
+The jar is named from =git=, and the build context has no =.git=, so the
+build records the source in a throwaway repository.
+
+Base images are pinned by tag and digest, the Clojure CLI by version, and
+Datomic by version and SHA-256. The layout in the image is the
+=layout.msgpack= in git; the build downloads nothing from a CMS.
+
+** What the entrypoint does
+Both apps read =config.edn= from the class path, and both write into the
+class-path directory that holds =public/=. Neither works from inside a jar,
+so the entrypoint starts:
+#+begin_example
+java -cp /tmp/app-config:/var/lib/app/resources:/app/resources:/app/app.jar clojure.main -m <main-ns>
+#+end_example
+- =/tmp/app-config/config.edn= is rendered from the template in the image
+  and the environment (or mount your own at =/etc/app/config.edn=, which wins);
+- =/var/lib/app/resources/public= is on the data volume. Behave's published
+  layout and images and the CMS's uploads go there, and are served before the
+  copies in the jar;
+- =/app/resources/migrations= (CMS only) is the migrations directory.
+
+* Configuration and keys
+Settings are in =.env= (see =.env.example=); Compose stops if a required one
+is missing. Nothing secret is in an image or in git: =.env=, =keys/=,
+=nginx/certs/= and =nginx/auth/*= are gitignored, and
+=app.Dockerfile.dockerignore= keeps them, =config.edn= files, dumps and key
+files out of the build.
+
+| Variable                                | Used by                        | Notes                                              |
+|-----------------------------------------+--------------------------------+----------------------------------------------------|
+| =POSTGRES_PASSWORD=                     | postgres                       | superuser; only for admin and restores             |
+| =DATOMIC_SQL_PASSWORD=                  | postgres, transactor, CMS      | role =datomic=; the CMS reads it from its environment, not from =config.edn= |
+| =DATOMIC_DB_NAME=                       | CMS                            | the Datomic database, =behave=                     |
+| =CMS_SITE_URL=                          | CMS                            | the address in its emails                          |
+| =SMTP_HOST=, =SMTP_PORT=, =SMTP_USER=, =SMTP_PASSWORD=, =SMTP_TLS= | CMS | where it sends email                     |
+| =TOTP_ISSUER=                           | CMS                            | the name authenticator apps show, e.g. "Behave CMS (dev)" |
+| =SITE_TITLE=                            | Behave                         | the page title                                     |
+| =BEHAVE_HOSTNAMES=, =CMS_HOSTNAMES=, =CONSOLE_HOSTNAME=, =PUBLISH_HTTP=, =PUBLISH_HTTPS= | nginx (local stack only) | see [[*Hostnames][Hostnames]] |
+| =DATOMIC_HEAP=, =CMS_MEMORY=, =BEHAVE_MEMORY= | sizing                   | the JVMs use 75% of the container's limit          |
+| =IMAGE_TAG=, =GIT_SHA=                  | Compose                        | which images to run, and the label of a local build |
+| =DEPLOY_ENV=, =MATTERMOST_WEBHOOK_URL=  | =blue-green.sh= (servers only) | where deploys report, and under which name         |
+
+** Keys
+=../scripts/gen-jwt-keys.sh keys= makes them in =keys/=, once per stack. It
+never replaces one. Compose mounts each as a secret file.
+| File                         | Who has it     | What it is for                                              |
+|------------------------------+----------------+-------------------------------------------------------------|
+| =cms.pem=, =cms.pub.pem=     | CMS; Behave has the public half | The CMS signs its users' sessions and its Publish requests (key id =cms-1=) |
+| =behave.pem=, =behave.pub.pem= | Behave; the CMS has the public half | Behave signs its downloads from the CMS (=behave-server-1=) |
+| =otp-pepper=                 | CMS            | Keys the hashes of emailed sign-in codes                    |
+| =totp-key=                   | CMS            | Encrypts authenticator-app secrets. Without it every enrolled app stops working |
+| =app/behave-build-1.pub=     | CMS (in git)   | The build key's public half (=behave-build-1=)              |
+
+Behave's config (=app/behave.config.edn.tmpl=) names them under =:vms=:
+=:url=, =:key-path=, =:key-id= and =:cms-public-keys=. The CMS's
+(=app/behave-cms.config.edn.tmpl=) names them under =:auth=: =:cms-key-id=
+and =:behave-public-keys=, and lists the Behave servers its Publish button
+calls under =:publish :targets=.
+
+** The build key
+Desktop builds and Cucumber download =layout.msgpack= from a CMS. They sign the
+request with one Ed25519 key; it can only read what the CMS exports.
+- Private half: the GitHub secret =VMS_BUILD_KEY=, with =VMS_BUILD_KEY_ID= set
+  to =behave-build-1=. Never in git.
+- Public half: =app/behave-build-1.pub=, in git. Every CMS deployed from here
+  accepts it.
+The server images don't use it: they are built with the layout in git.
+
+To replace it, make a new pair, add its public half under a new name
+(=app/behave-build-2.pub=) in =app/behave-cms.config.edn.tmpl= and both Compose files,
+deploy, change the two secrets, then remove the old one the same way.
+#+begin_src sh
+(umask 077; openssl genpkey -algorithm ed25519 -out vms-build-key.pem)
+openssl pkey -in vms-build-key.pem -pubout -out app/behave-build-1.pub
+gh secret set VMS_BUILD_KEY -R firelab/behave-app < vms-build-key.pem
+gh secret set VMS_BUILD_KEY_ID -R firelab/behave-app --body behave-build-1
+#+end_src
+
+* Behave on the web
+** One worksheet database
+Every visitor of a website shares one worksheet database,
+=/var/lib/app/db.sqlite= on the =behave-data= volume. Behave keeps all of it
+in memory and writes changes to the file, so *only one Behave may write the
+file at a time*: a second one would overwrite the first one's changes. Don't
+start a second =behave= container on the same volume by hand. On a server,
+=scripts/blue-green.sh= hands the file over from the old version to the new
+one ([[file:ansible/README.org][ansible/README.org]]).
+
+Starting a Behave only reads the file; =GET /api/init=, which every page
+load sends, makes it read the file again.
+
+** Published layouts
+A new image serves the =layout.msgpack= that was in git when it was built.
+When a super-admin presses Publish in the CMS, Behave downloads the layout
+and the images into =/var/lib/app/resources/public= on its volume, and serves
+those from then on. Each download is written beside the old files and then
+swapped in, so a failed one leaves the old files in place.
+
+*A published layout outlives restarts and deploys*: after an upgrade Behave
+still serves the last one published, not the one in the new image. That is
+right when only the code changed. When the new version's CMS migrations
+changed the VMS, the published layout is from before them: press Publish
+again. =blue-green.sh= says so in its message when that happens. To go back
+to the layout in the image, delete =resources/public/layout.msgpack= and
+=resources/public/files= from the volume and restart Behave.
+
+** What a website doesn't answer
+- =/api/vms-sync= is for the CMS only: nginx answers 404, and Behave itself
+  wants a request signed by the CMS.
+- =/api/close= closes the desktop app. On a website it is a plain 404.
+
+* Operations
+- Logs: =docker compose logs -f behave-cms= (all apps log to stdout).
+- Back up Datomic: =scripts/backup-datomic.sh /backups/datomic-$(date +%F).dump=.
+- Back up the worksheets: stop =behave=, copy =db.sqlite= from its volume,
+  start it. (On a server the daily backup copies it while Behave runs.)
+- First super-admin: =sudo scripts/create-admin.sh EMAIL "FULL NAME"= runs in
+  the live CMS container and prints a set-password link that works for an
+  hour. It refuses if any super-admin exists, so it works once per database,
+  and it never promotes an existing account. Signing in still needs the
+  emailed code until the admin sets up an authenticator app.
+- With no email set up: =sudo scripts/admin-sign-in.sh password EMAIL= prints a
+  set-password link, and =... code EMAIL= the sign-in code. Super-admins only;
+  =code= refuses once an authenticator app is set up. Both scripts are for a
+  server, where they find the live colour's CMS.
+- Upgrade the local stack: =git pull && docker compose up -d --build=. The CMS
+  applies pending migrations when it starts, so take a Datomic backup first.
+  For a server, see [[file:ansible/README.org][ansible/README.org]].
+
+* Moving data in
+Try it on a copy first.
+
+** Datomic (the CMS's content)
+Datomic keeps everything in one table, =datomic_kvs=, so moving it to another
+Postgres, of any newer version, is a dump and a restore:
+1. Where the data is, stop the CMS and the transactor, then take a dump
+   (=bb dump=, or =pg_dump -U datomic datomic -Fc=).
+2. Copy the dump to the new host (not into the repository).
+3. Here: =scripts/restore-datomic.sh /path/to/datomic-backup-YYYY-MM-DD.dump=.
+   It stops the CMS, console and transactor, replaces =datomic_kvs= as role
+   =datomic=, then starts the transactor and the CMS. A =.dump= is restored
+   in one transaction. Plain-SQL dumps (=*.sql=) work too. The dump is
+   streamed into the container; it never enters an image.
+4. Check: the CMS starts healthy (it runs any migrations newer than the dump).
+
+A dump of a whole Postgres server (=pg_dumpall=) works as well. The script
+recognises it and restores only the database that holds =datomic_kvs= (pick
+one with =--db NAME= if there are several). Roles, other databases, ownership
+and grants are skipped, so this Postgres keeps its own users and passwords.
+
+** Starting without another environment's users: =scripts/scrub-users.sh=
+Makes a copy of a =.dump= with every CMS user removed from all of Datomic's
+history, so a new environment starts with its own accounts only:
+#+begin_src sh
+IMAGE_TAG=dev scripts/scrub-users.sh --admin you@example.com "Your Name" \
+  /path/to/datomic-YYYY-MM-DD.dump /tmp/datomic-scrubbed.dump
+scripts/restore-datomic.sh /tmp/datomic-scrubbed.dump
+#+end_src
+- It needs the CMS and transactor images, and runs in throwaway containers
+  on a private network: live databases are never touched.
+- It excises every =:user/*=, =:trusted-device/*= and =:recovery-code/*=
+  attribute (every value, all of history, the transaction log included) and
+  any reference to a user from another attribute.
+- Excision leaves the old storage segments in Postgres, so the script copies
+  the database with Datomic's =backup-db= and =restore-db= into empty
+  storage, which takes only the segments still in use, and dumps that.
+- It then restores the copy and checks it two ways: through Datomic (no old
+  user in the indexes, history or log), and in the raw storage bytes, for
+  every old user value of 12 or more characters. The output file only appears
+  once both checks pass.
+- =--admin= adds one super-admin with no password; they set one with
+  "Forgot password", which needs working email. Or leave =--admin= off and
+  add the super-admin after deploying, with =scripts/create-admin.sh=.
+- It warns about other attributes holding an email address, but leaves them
+  alone.
+
+** Behave worksheets (SQLite)
+#+begin_src sh
+docker compose stop behave
+docker compose run --rm --no-deps -T --entrypoint sh behave -c 'cat > /var/lib/app/db.sqlite' < db.sqlite
+docker compose start behave
+#+end_src
+
+** Files
+- CMS uploads (=resources/public/files/= of the CMS):
+  =tar -C files -cf - . | docker compose exec -T behave-cms tar -C /var/lib/app/resources/public/files -xf -=
+  (create the directory first with =mkdir -p=).
+- Behave: press Publish in the CMS once its data is restored, instead of
+  copying =layout.msgpack= and =files/=.
+
+* Image builds
+=.github/workflows/server-images.yml= builds the x86-64 images on GitHub, using
+=ci/build-images.sh=.
+
+| When                                  | What it does                                                        |
+|---------------------------------------+---------------------------------------------------------------------|
+| Pull request that touches the images  | Builds them only: no secrets, no push, read-only token              |
+| Every commit on =main=                | Builds, pushes, scans, signs; posts to Mattermost if that is set up |
+
+- Images: =ghcr.io/firelab/behave-app/{behave,behave-cms,datomic}:sha-COMMIT=.
+  They are public, so nothing secret may go in one:
+  =app.Dockerfile.dockerignore= keeps key files and vaults out of the build.
+- An image is pushed first, then scanned, then signed. A fixable CRITICAL
+  finding in an OS package stops it before signing. An unsigned image
+  must never be deployed.
+- Signing is keyless (cosign): the signature says which workflow, branch and
+  commit built the image. To check one, with cosign 2.6 (Ubuntu 26.04's version):
+  #+begin_src sh
+  cosign verify ghcr.io/firelab/behave-app/behave-cms:sha-COMMIT \
+    --certificate-identity https://github.com/firelab/behave-app/.github/workflows/server-images.yml@refs/heads/main \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-github-workflow-sha COMMIT
+  #+end_src
+- =.github/workflows/promotion-check.yml= fails when =staging= or =prod= is
+  pushed to a commit that is not on =main=: no server would deploy it.
+- Once, after the first run on =main=: make the three packages public in the
+  organisation's package settings, so the servers can pull without a login.
+  The Mattermost posts need the repository secret =MATTERMOST_WEBHOOK_URL=;
+  without it they are skipped.
