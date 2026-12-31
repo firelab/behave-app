@@ -1,0 +1,20 @@
+# The VM's databases: one copy, shared by blue and green, never switched.
+# Settings come from docker-compose.yml. Started by scripts/blue-green.sh.
+name: behave-data
+
+services:
+  postgres:
+    extends: {file: docker-compose.yml, service: postgres}
+
+  datomic-transactor:
+    extends: {file: docker-compose.yml, service: datomic-transactor}
+    build: !reset null
+    pull_policy: never
+
+networks:
+  backend:
+    name: behave-backend
+    internal: true
+
+volumes:
+  pgdata: {}
