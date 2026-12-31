@@ -78,6 +78,7 @@
            ["verify-code"    :api/verify-code]
            ["resend-code"    :api/resend-code]
            ["logout"         :api/logout]
+           ["publish"        :api/publish]
            ["verify-email"   :api/verify-email]
            ["set-email"      :api/set-email]
            ["set-password"   :api/set-password]

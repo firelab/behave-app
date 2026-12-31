@@ -29,9 +29,11 @@
             :totp-key-path      "../../.keys/totp-key"
             ;; The name the authenticator app shows for this CMS. Required.
             :totp-issuer        "Behave CMS (dev)"
-            ;; The CMS signs sessions, login steps and trusted devices.
+            ;; The CMS signs sessions, login steps, trusted devices and publish requests.
             :cms-private-key    "../../.keys/cms.pem"
             :cms-public-key     "../../.keys/cms.pub.pem"
+            ;; kid in the header of publish tokens; Behave's :vms :cms-public-keys must list it.
+            :cms-key-id         "cms-1"
             ;; Behave signers the CMS accepts on GET /sync and /clj/sync-images, by kid.
             ;; Add the new kid before removing the old one to rotate a key; remove a kid
             ;; to revoke that signer. In production, list the server key and the build key.
@@ -43,4 +45,6 @@
             ;; address nginx connects from ("::1" if it proxies to localhost over IPv6).
             ;; :trusted-proxies  ["127.0.0.1" "172.16.0.0/12"]
             ;; Local HTTP only: browsers drop Secure cookies on plain http (except localhost).
-            :cookie-attrs       {:secure false}}}
+            :cookie-attrs       {:secure false}}
+ ;; Behave servers the Publish button asks to pull (POST <target>/api/vms-sync).
+ :publish  {:targets ["http://localhost:8081"]}}

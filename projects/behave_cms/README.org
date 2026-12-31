@@ -87,7 +87,7 @@ flags) cannot be written through =/sync=.
 #+BEGIN_SRC bash
   scripts/gen-jwt-keys.sh   # from the repo root; writes .keys/ (ignored by git)
 #+END_SRC
-- =cms.pem= / =cms.pub.pem=: the CMS signs sessions.
+- =cms.pem= / =cms.pub.pem=: the CMS signs sessions and publish requests.
 - =behave.pem= / =behave.pub.pem=: Behave signs its pulls (=GET /sync=,
   =/clj/sync-images=).
 - =otp-pepper=: keys the hashes of emailed codes and recovery codes.
@@ -102,7 +102,9 @@ key files. =:behave-public-keys= maps each accepted Behave signer's =kid= to
 its public key: add a new kid before removing the old one to rotate, and remove
 a kid to revoke that signer. =:totp-issuer= is the name the authenticator app
 shows (required; the CMS will not start without it). =:totp-key-path= names the
-TOTP key file. For local mail, run a catcher such as mailpit on port 1025.
+TOTP key file. =:cms-key-id= is the =kid= on publish requests (default
+=cms-1=), and =:publish :targets= lists the Behave servers to ask (see
+Publishing). For local mail, run a catcher such as mailpit on port 1025.
 
 No password is built in. On a server set =:database :user= / =:password= (or
 =DATOMIC_SQL_USER= / =DATOMIC_SQL_PASSWORD=), and, when serving HTTPS from
@@ -115,6 +117,15 @@ service token: =Authorization: Bearer <JWT>=, signed by a key listed in
 =:behave-public-keys=, with =iss= =behave=, =aud= =cms=, scope =vms:export=
 and a lifetime of at most 60 seconds (=jwt.interface/sign-service=). A service
 token can only read, and receives no account data. Anything else gets 401.
+
+** Publishing
+A super-admin's menu has "Publish to Behave". It sends =POST /api/vms-sync= to
+each server in =:publish :targets=, with a service token signed by the CMS key
+(=iss= =cms=, =aud= =behave=, scope =vms:sync=, 60 seconds). Each Behave must
+list the CMS's public key under =:cms-key-id= in its =:vms :cms-public-keys=.
+Behave answers at once and pulls in the background (see Behave's pulls), and
+the CMS shows one line per server: accepted, already running, rejected (check
+the keys), unreachable or timed out.
 
 ** Upgrading an existing CMS
 1. Make the keys (see Keys) and add =:auth=, =:database :user= / =:password=
@@ -129,7 +140,7 @@ token can only read, and receives no account data. Anything else gets 401.
 
 ** Tests
 #+BEGIN_SRC bash
-  bb test:clj   # login, codes, devices, rate limits, routing, sync, TOTP
+  bb test:clj   # login, codes, devices, rate limits, routing, sync, publish, TOTP
 #+END_SRC
 
 * COMMENT To-Do's

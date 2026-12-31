@@ -7,6 +7,7 @@
             [behave-cms.languages.events]
             [behave-cms.lists.events]
             [behave-cms.modules.events]
+            [behave-cms.publishing.events]
             [behave-cms.subgroups.events]
             [behave-cms.submodules.events]
             [behave-cms.subtools.events]

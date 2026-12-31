@@ -66,14 +66,15 @@
        [account-item "Log out" "/login" (fn [_] (rf/dispatch [:auth/logout])) close!]]]]))
 
 (defn menu
-  "The top bar: `pages` as links and, on the right, the `account` menu
-  (`{:gravatar-hash :pages}`)."
-  [pages navigate! account]
+  "The top bar: `pages` as links, then `extra`, and on the right the
+  `account` menu (`{:gravatar-hash :pages}`)."
+  [pages navigate! & [extra account]]
   [:div.navbar {:style {:height   "50px"   :padding "0px" :background-color "#3f3f3f"
                         :position "sticky" :top     0     :z-index          1000}}
    [:ul.nav
     [nav-link "FireLab VMS" "/" navigate!]
     (for [{:keys [page path]} pages]
       ^{:key path}
-      [nav-link page path navigate!])]
+      [nav-link page path navigate!])
+    extra]
    [account-menu (assoc account :navigate! navigate!)]])

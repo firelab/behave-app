@@ -1,8 +1,8 @@
 (ns behave-cms.auth.tokens
   "The CMS's JWTs and the cookies that carry them.
 
-  The CMS signs `session`, `mfa` and `device` tokens with its own Ed25519
-  key. Behave's servers and its release build each sign `service` tokens with
+  The CMS signs `session`, `mfa` and `device` tokens, and the `service`
+  tokens of its publish requests, with its own Ed25519 key. Behave's servers and its release build each sign `service` tokens with
   their own key, named by the token's `kid`; the CMS holds only their public
   keys, in `:auth :behave-public-keys` (a map of kid to PEM path). Listing a
   new kid before removing the old one rotates a key without downtime, and
@@ -127,6 +127,16 @@
   (jwt/verify token (cms-public-key) (assoc user-claims :typ (name typ))))
 
 ;;; Service Tokens
+
+(defn publish-token
+  "A service token asking Behave to pull the VMS (aud `behave`, scope
+  `vms:sync`) on behalf of `editor-email`. Its header names the CMS key as
+  `:auth :cms-key-id` (default `cms-1`), which Behave looks up in its
+  `:vms :cms-public-keys`."
+  [editor-email]
+  (jwt/sign-service {:iss "cms" :aud "behave" :sub editor-email :scope "vms:sync"}
+                    (signing-key)
+                    (or (get-config :auth :cms-key-id) "cms-1")))
 
 (defn read-service-token
   "The claims of `token` if a configured Behave signer (picked by the token's

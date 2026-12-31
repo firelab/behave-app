@@ -17,6 +17,7 @@
             [behave-cms.lists.views              :refer [list-lists-page]]
             [behave-cms.modules.views            :refer [list-modules-page]]
             [behave-cms.pages.dashboard          :as dashboard]
+            [behave-cms.publishing.views         :refer [publish-button publish-results]]
             [behave-cms.routes                   :refer [admin-page? app-routes visible-pages]]
             [behave-cms.store                    :as s]
             [behave-cms.subgroups.views          :refer [list-subgroups-page]]
@@ -127,8 +128,10 @@
                        (rf/dispatch [:state/update :selected {}])
                        (rf/dispatch [:state/update :editors {}]))
                      (rf/dispatch [:navigate %]))
+                  (when (:super-admin? @original-params) [publish-button])
                   {:gravatar-hash (:gravatar-hash @original-params)
                    :pages         (visible-pages account-pages (:super-admin? @original-params))}])
+               [publish-results]
                [app-sidebar]
                [page-component (or params @original-params)]]
 

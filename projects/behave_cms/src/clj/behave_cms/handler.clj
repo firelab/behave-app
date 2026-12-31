@@ -3,6 +3,7 @@
             [behave-cms.auth.totp-enrol         :as totp-enrol]
             [behave-cms.authentication          :refer [invite-user-request! request-reset! set-email-request!]]
             [behave-cms.file-io                 :refer [file-handler]]
+            [behave-cms.publish                 :refer [publish!]]
             [behave-cms.remote-api              :refer [api-handler clj-handler]]
             [behave-cms.routes                  :refer [app-routes api-routes public-routes]]
             [behave-cms.sync                    :refer [sync-handler]]
@@ -96,7 +97,8 @@
   []
   (merge login/handlers
          totp-enrol/handlers
-         {:api/reset-key   request-reset!
+         {:api/publish     publish!
+          :api/reset-key   request-reset!
           :api/set-email   set-email-request!
           :api/invite-user invite-user-request!}))
 

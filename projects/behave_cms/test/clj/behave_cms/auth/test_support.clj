@@ -72,17 +72,20 @@
   []
   (load-config
    (temp-file ".edn"
-              (pr-str {:server {:mode "test"}
-                       :mail   {:site-url "http://localhost"}
-                       :auth   {:otp-pepper-path    otp-pepper-path
-                                :totp-key-path      totp-key-path
-                                :totp-issuer        "Behave CMS (test)"
-                                :cms-private-key    (:private cms-keys)
-                                :cms-public-key     (:public cms-keys)
-                                :behave-public-keys {"behave-server-1" (:public behave-server-old-keys)
-                                                     "behave-server-2" (:public behave-server-keys)
-                                                     "behave-build-1"  (:public behave-build-keys)}
-                                :cookie-attrs       {:secure true}}}))))
+              (pr-str {:server  {:mode "test"}
+                       :mail    {:site-url "http://localhost"}
+                       :auth    {:otp-pepper-path    otp-pepper-path
+                                 :totp-key-path      totp-key-path
+                                 :totp-issuer        "Behave CMS (test)"
+                                 :cms-private-key    (:private cms-keys)
+                                 :cms-public-key     (:public cms-keys)
+                                 :cms-key-id         "cms-1"
+                                 :behave-public-keys {"behave-server-1" (:public behave-server-old-keys)
+                                                      "behave-server-2" (:public behave-server-keys)
+                                                      "behave-build-1"  (:public behave-build-keys)}
+                                 :cookie-attrs       {:secure true}}
+                       :publish {:targets ["http://behave-a.test" "http://behave-b.test"
+                                           "http://behave-c.test" "http://behave-d.test"]}}))))
 
 ;; datomic-store's `unwrap-db` recognises only SQL-storage connections
 ;; (`datomic.peer.Connection`); in-memory ones are `datomic.peer.LocalConnection`.
