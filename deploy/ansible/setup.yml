@@ -1,0 +1,199 @@
+---
+# First setup of an AD-joined Ubuntu 26.04 VM. See README.org.
+#   ansible-playbook -i HOST, setup.yml -e env=dev -k -K
+- name: Set up a Behave VM
+  hosts: all
+  become: true
+  vars:
+    service_account: sig-app   # an AD account: looked up, never created
+    app_dir: /opt/behave
+    sites:
+      dev:
+        behave: behave-dev.sig-gis.com
+        cms: firelab-dev.sig-gis.com
+      staging:
+        behave: behave-classroom.sig-gis.com
+        cms: firelab-classroom.sig-gis.com
+      prod:
+        behave: behave.sig-gis.com
+        cms: firelab.sig-gis.com
+    tls_cert: /etc/ssl/STAR_sig-gis_com.all.crt   # certificate, then intermediates
+    tls_key: /etc/ssl/private/STAR_sig-gis_com.key
+    # Where each colour's containers must publish, on 127.0.0.1 only.
+    colours:
+      blue: {behave: 8081, cms: 8082}
+      green: {behave: 8181, cms: 8182}
+
+  tasks:
+    - name: Check the environment is one we have hostnames for
+      tags: always
+      ansible.builtin.assert:
+        that: env is defined and env in sites
+        fail_msg: "Pass -e env=NAME, one of: {{ sites | join(', ') }}"
+        quiet: true
+
+    - name: Check the service account exists in AD
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ service_account }}"
+
+    # 1. Security patches
+    - name: Install all available updates
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist
+
+    # 2. Docker, 3. nginx
+    - name: Install Docker and nginx
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+          - jq                # blue-green.sh reports to Mattermost with it
+          - nginx
+          - sqlite3           # behave-backup copies the worksheet database with it
+
+    - name: Start Docker and nginx, now and at every boot
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [docker, nginx]
+
+    - name: Create the blue/green directory
+      tags: nginx
+      ansible.builtin.file:
+        path: /etc/nginx/behave
+        state: directory
+        mode: "0755"
+
+    - name: Write where blue and green listen
+      tags: nginx
+      ansible.builtin.copy:
+        dest: "/etc/nginx/behave/{{ item.key }}.conf"
+        mode: "0644"
+        content: |
+          # {{ item.key }}
+          upstream behave_app { server 127.0.0.1:{{ item.value.behave }}; }
+          upstream behave_cms { server 127.0.0.1:{{ item.value.cms }}; }
+      loop: "{{ colours | dict2items }}"
+      loop_control: {label: "{{ item.key }}"}
+      notify: Reload nginx
+
+    # Only on the first run: later runs must not undo a switch to green.
+    - name: Start with blue live
+      tags: nginx
+      ansible.builtin.command:
+        cmd: ln -s blue.conf /etc/nginx/behave/active.conf
+        creates: /etc/nginx/behave/active.conf
+
+    # The *.sig-gis.com certificate, copied onto the VM by hand (see README.org).
+    - name: Check the certificate and its key are on the VM
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: ["{{ tls_cert }}", "{{ tls_key }}"]
+      register: tls_files
+
+    - name: Stop if either is missing
+      ansible.builtin.assert:
+        that: tls_files.results | map(attribute='stat.exists') | min
+        fail_msg: "Copy {{ tls_cert }} and {{ tls_key }} onto the VM first"
+        quiet: true
+
+    # Included by each site. Ubuntu's nginx.conf sets server_tokens and
+    # access_log for every site, and nginx drops http-level add_header from any
+    # block with its own, so these live here instead.
+    - name: Write the settings every site shares
+      tags: nginx
+      ansible.builtin.copy:
+        dest: /etc/nginx/behave/site.conf
+        mode: "0644"
+        content: |
+          server_tokens off;
+          access_log /var/log/nginx/access.log redacted;
+          add_header Strict-Transport-Security "max-age=63072000" always;
+          add_header X-Content-Type-Options nosniff always;
+          add_header Referrer-Policy strict-origin-when-cross-origin always;
+          add_header Content-Security-Policy "frame-ancestors 'self'" always;
+          add_header X-Frame-Options SAMEORIGIN always;
+      notify: Reload nginx
+
+    # While a deploy hands Behave over, or before the first deploy, nothing
+    # answers behind nginx for a few seconds.
+    - name: Write the page for when an app is not answering
+      tags: nginx
+      ansible.builtin.copy:
+        dest: /etc/nginx/behave/updating.conf
+        mode: "0644"
+        content: |
+          location @updating {
+              include /etc/nginx/behave/site.conf;
+              add_header Retry-After 5 always;
+              add_header Cache-Control no-store always;
+              default_type text/html;
+              return 503 '<!doctype html><meta charset="utf-8">
+          <meta http-equiv="refresh" content="5"><title>Updating</title>
+          <p>This site is being updated. It will be back in a few seconds.</p>';
+          }
+      notify: Reload nginx
+
+    - name: Write the Behave sites
+      tags: nginx
+      ansible.builtin.template:
+        src: behave.conf.j2
+        dest: /etc/nginx/conf.d/behave.conf
+        mode: "0644"
+      notify: Reload nginx
+
+    - name: Remove nginx's default site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Reload nginx
+
+    - name: Check the nginx configuration
+      tags: nginx
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    # 4. Service account
+    - name: Create the service account's home directory
+      ansible.builtin.command:
+        argv: [/usr/sbin/mkhomedir_helper, "{{ service_account }}", "0077"]
+        creates: "{{ ansible_facts['getent_passwd'][service_account][4] }}"
+
+    - name: Read the docker group
+      ansible.builtin.getent:
+        database: group
+        key: docker
+
+    # gpasswd, not the user module: usermod only handles /etc/passwd accounts.
+    - name: Let the service account use Docker
+      ansible.builtin.command:
+        argv: [gpasswd, -a, "{{ service_account }}", docker]
+      when: service_account not in ansible_facts['getent_group']['docker'][2].split(',')
+      changed_when: true
+
+    # 0700: the account's primary group in AD may be one that everybody is in.
+    - name: Create the app directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: "{{ service_account }}"
+        mode: "0700"
+
+    - name: Check whether the updates need a reboot
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_required
+
+    - name: Say so
+      ansible.builtin.debug:
+        msg: "Reboot needed to finish the updates: sudo reboot"
+      when: reboot_required.stat.exists
+
+  handlers:
+    - name: Reload nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded

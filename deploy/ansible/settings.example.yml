@@ -1,0 +1,37 @@
+---
+# Settings for one VM. Copy to dev.vault.yml (git ignores *.vault.yml), fill in,
+# then: ansible-vault encrypt dev.vault.yml. Keep the file and its password in
+# the password manager.
+behave_url: https://behave-dev.sig-gis.com
+
+settings:
+  # openssl rand -hex 24 for each. Postgres takes them on the first deploy
+  # only: changing them here later locks the apps out.
+  POSTGRES_PASSWORD: ""
+  DATOMIC_SQL_PASSWORD: ""
+  DATOMIC_DB_NAME: behave
+  CMS_SITE_URL: https://firelab-dev.sig-gis.com
+  # Optional, but nobody can sign in to the CMS without it: first sign-ins and
+  # password resets are emailed. To add it later, fill it in and deploy again.
+  SMTP_HOST: ""
+  SMTP_PORT: "587"
+  SMTP_USER: ""
+  SMTP_PASSWORD: ""
+  SMTP_TLS: "true"
+  TOTP_ISSUER: ""            # the name phones show, e.g. Behave CMS (dev)
+  SITE_TITLE: Behave7 (dev)
+  # Optional: where deploys report success or failure (an incoming webhook).
+  DEPLOY_ENV: dev
+  MATTERMOST_WEBHOOK_URL: ""
+
+# Deploy by itself whenever this branch has a new version that CI built and
+# signed: main (dev), staging or prod. Empty: only deploy.yml deploys.
+auto_deploy_branch: ""
+
+# Where daily backups are copied to, over FTP with TLS. Without a host they stay
+# on the VM. Afterwards: deploy again, or run deploy.yml with --tags backup.
+backup_ftp:
+  host: ""                   # the FTP server's name
+  dir: backups/behave-dev    # no slash at either end
+  user: ""
+  password: ""

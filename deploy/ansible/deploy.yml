@@ -1,0 +1,399 @@
+---
+# Deploys one version of Behave and the CMS to a VM that setup.yml prepared.
+# See README.org.
+#   ansible-playbook -i HOST, deploy.yml -e tag=TAG -e @dev.vault.yml -J -k -K
+- name: Deploy Behave
+  hosts: all
+  become: true
+  vars:
+    app_dir: /opt/behave
+    service_account: sig-app
+    images_dir: "~/behave_backups/images/{{ tag }}"   # on the Mac
+    container_uid: "10001"                            # the apps' user in the images
+    backup_keep: 14                                   # days of daily backups
+    backup_time: "07:00 UTC"
+    # From the vault file; empty means daily backups stay on the VM.
+    ftp: "{{ backup_ftp | default({}, true) }}"
+    ftp_on: "{{ ftp.host | default('', true) | length > 0 }}"
+    # From the vault file (settings.example.yml lists them all).
+    # The mail settings may all be empty, but not half filled in.
+    mail_settings: [SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_TLS]
+    mail_on: "{{ (settings | default({})).SMTP_HOST | default('', true) | length > 0 }}"
+    required_settings: "{{ ['POSTGRES_PASSWORD', 'DATOMIC_SQL_PASSWORD', 'DATOMIC_DB_NAME', 'CMS_SITE_URL', 'TOTP_ISSUER']
+      + (mail_settings if mail_on else []) }}"
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+  tasks:
+    # 1. Checks, before anything changes
+    - name: Check the version and settings were given
+      ansible.builtin.assert:
+        that:
+          - tag is defined and tag is match('^[0-9a-f]{8}$')
+          - behave_url is defined and settings is defined
+          - required_settings | difference(settings | default({}) | dict2items | rejectattr('value', 'in', ['', none]) | map(attribute='key')) | length == 0
+        fail_msg: "Pass -e tag=TAG (8 characters) and -e @FILE with the settings in settings.example.yml filled in (mail may be left empty)"
+        quiet: true
+
+    # They are written to .env in single quotes, which keep $ and # as they are.
+    - name: Check no setting has a quote, backslash or line break
+      ansible.builtin.assert:
+        that: settings.values() | map('string') | select('search', "['\\\\\n]") | length == 0
+        fail_msg: "A setting contains ', \\ or a line break"
+        quiet: true
+      no_log: true
+
+    - name: Check the VM is x86-64, like the images
+      ansible.builtin.assert:
+        that: ansible_facts['architecture'] == 'x86_64'
+        quiet: true
+      tags: arch
+
+    - name: Look for what setup.yml makes, and for an earlier deploy
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/nginx/behave/active.conf
+        - /var/lib/docker/volumes/behave-cms-data   # made by the first blue-green.sh
+      register: found
+
+    - name: Check setup.yml has run
+      ansible.builtin.assert:
+        that: found.results[0].stat.exists
+        fail_msg: "Run setup.yml on this VM first"
+        quiet: true
+
+    - name: Refuse to load a dump over a deployed database
+      ansible.builtin.assert:
+        that: dump is not defined or not found.results[1].stat.exists
+        fail_msg: "This VM already has a deployed database. Leave out -e dump"
+        quiet: true
+
+    - name: Check the image files against SHA256SUMS
+      ansible.builtin.command:
+        cmd: shasum -a 256 -c SHA256SUMS
+        chdir: "{{ images_dir }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    # 2. Images
+    - name: Create the images and backups directories
+      ansible.builtin.file:
+        path: "{{ app_dir }}/{{ item }}"
+        state: directory
+        owner: "{{ service_account }}"
+        mode: "0700"
+      loop: [images, backups]
+
+    - name: Copy the images (about 700 MB the first time)
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ app_dir }}/images/"
+        mode: "0600"
+      loop: "{{ query('ansible.builtin.fileglob', images_dir ~ '/*.tar.gz') }}"
+      loop_control: {label: "{{ item | basename }}"}
+
+    - name: Load the images into Docker
+      ansible.builtin.command:
+        cmd: docker load -i {{ app_dir }}/images/{{ item | basename }}
+      loop: "{{ query('ansible.builtin.fileglob', images_dir ~ '/*.tar.gz') }}"
+      loop_control: {label: "{{ item | basename }}"}
+      changed_when: false
+
+    # 3. Compose files, keys and settings
+    # From the commit the images were built from, not the working copy: they
+    # always match, and local keys or settings can't be sent by accident.
+    - name: Pack the deploy files of that commit   # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: git archive --format=tar.gz -o /tmp/behave-deploy-{{ tag }}.tar.gz {{ tag }} deploy scripts/gen-jwt-keys.sh
+        chdir: "{{ playbook_dir }}/../.."
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    # blue-green.sh takes its own snapshot, and puts it back if the new version
+    # fails. This one covers tags from before it did.
+    - name: Back up the database
+      ansible.builtin.shell:
+        cmd: umask 077 && scripts/backup-datomic.sh "{{ app_dir }}/backups/before-{{ tag }}-$(date +%Y%m%dT%H%M%S).dump"
+        chdir: "{{ app_dir }}/deploy"
+      environment: {COMPOSE_FILE: compose.data.yml}
+      when: found.results[1].stat.exists
+      changed_when: true
+
+    - name: Put the deploy files in place
+      ansible.builtin.unarchive:
+        src: /tmp/behave-deploy-{{ tag }}.tar.gz
+        dest: "{{ app_dir }}"
+        owner: "{{ service_account }}"
+
+    - name: Make this VM's own keys, once
+      ansible.builtin.command:
+        cmd: ../scripts/gen-jwt-keys.sh keys
+        chdir: "{{ app_dir }}/deploy"
+        creates: "{{ app_dir }}/deploy/keys/totp-key"   # the last one it writes
+
+    - name: Let only the containers' user read the keys
+      ansible.builtin.file:
+        path: "{{ app_dir }}/deploy/keys"
+        state: directory
+        recurse: true
+        owner: "{{ container_uid }}"
+        group: "{{ container_uid }}"
+        mode: u=rX,go=
+
+    - name: Write the settings
+      ansible.builtin.copy:
+        dest: "{{ app_dir }}/deploy/.env"
+        owner: "{{ service_account }}"
+        mode: "0600"
+        content: |
+          # Written by deploy.yml; edit the vault file instead.
+          {% for name, value in settings.items() %}
+          {{ name }}='{{ value }}'
+          {% endfor %}
+      no_log: true
+
+    # 4. First deploy only: the database
+    - name: Load the first database
+      when: dump is defined
+      block:
+        - name: Copy the dump
+          ansible.builtin.copy:
+            src: "{{ dump }}"
+            dest: "{{ app_dir }}/backups/first.dump"
+            mode: "0600"
+
+        - name: Restore it
+          ansible.builtin.command:
+            cmd: scripts/restore-datomic.sh {{ app_dir }}/backups/first.dump
+            chdir: "{{ app_dir }}/deploy"
+          environment: {COMPOSE_FILE: compose.data.yml}
+          changed_when: true
+      always:
+        - name: Remove the copy of the dump
+          ansible.builtin.file:
+            path: "{{ app_dir }}/backups/first.dump"
+            state: absent
+
+    # 5. Start it on the idle colour, check it, switch nginx
+    - name: Start the new version and switch to it
+      ansible.builtin.command:
+        cmd: scripts/blue-green.sh {{ tag }}
+        chdir: "{{ app_dir }}/deploy"
+      register: blue_green
+      changed_when: true
+
+    - name: Say what it did
+      ansible.builtin.debug:
+        var: blue_green.stdout_lines
+
+    - name: Check both sites from here
+      ansible.builtin.uri:
+        url: "{{ item }}"
+      loop: ["{{ behave_url }}/", "{{ settings.CMS_SITE_URL }}/login"]
+      delegate_to: localhost
+      become: false
+      register: site
+      until: site is success
+      retries: 5
+      delay: 3
+
+    - name: Warn that the CMS cannot send email
+      ansible.builtin.debug:
+        msg: >-
+          No mail is set up (SMTP_HOST is empty): the CMS runs, but it can't email sign-in codes
+          or password links. For a super-admin, use scripts/admin-sign-in.sh.
+      when: not mail_on
+
+    # 6. Daily backups. On its own: --tags backup
+    - name: Set up the daily backup
+      tags: backup
+      block:
+        - name: Check the FTP settings
+          ansible.builtin.assert:
+            that:
+              - "[ftp.dir, ftp.user, ftp.password] | reject('in', ['', none]) | length == 3"
+              - ftp.dir is match('^[A-Za-z0-9._/-]+$') and not ftp.dir is match('^/|.*/$')
+              - (ftp.user ~ ftp.password) is not search('[\r\n]')
+            fail_msg: "backup_ftp needs host, dir (like backups/behave-dev), user and password"
+            quiet: true
+          when: ftp_on
+          no_log: true
+
+        # behave-backup copies the worksheet database with it.
+        - name: Install sqlite3
+          ansible.builtin.apt:
+            name: sqlite3
+            update_cache: true
+
+        - name: Install the backup script
+          ansible.builtin.copy:
+            src: behave-backup.sh
+            dest: /usr/local/sbin/behave-backup
+            mode: "0755"
+
+        - name: Create its settings directory
+          ansible.builtin.file:
+            path: /etc/behave
+            state: directory
+            mode: "0700"
+
+        # A file, so the password is never on a command line or in a log.
+        - name: Write the FTP login
+          ansible.builtin.copy:
+            dest: /etc/behave/backup-ftp.curlrc
+            mode: "0600"
+            content: |
+              user = {{ (ftp.user ~ ':' ~ ftp.password) | to_json(ensure_ascii=False) }}
+          when: ftp_on
+          no_log: true
+
+        - name: Write the service
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/behave-backup.service
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Back up the Behave databases and CMS files
+              After=docker.service network-online.target
+              Wants=network-online.target
+
+              [Service]
+              Type=oneshot
+              ExecStart=/usr/local/sbin/behave-backup
+              TimeoutStartSec=2h
+              Environment=APP_DIR={{ app_dir }}
+              Environment=BACKUP_NAME={{ inventory_hostname_short }}
+              Environment=KEEP={{ backup_keep }}
+              Environment=FTP_URL={{ ('ftp://' ~ ftp.host ~ '/' ~ ftp.dir) if ftp_on else '' }}
+          notify: Reload systemd
+
+        - name: Write the timer
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/behave-backup.timer
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Back up Behave every day
+
+              [Timer]
+              OnCalendar=*-*-* {{ backup_time | regex_replace(' ', ':00 ') }}
+              Persistent=true
+
+              [Install]
+              WantedBy=timers.target
+          notify: Reload systemd
+
+        - name: Use the new service and timer now
+          ansible.builtin.meta: flush_handlers
+
+        - name: Start the timer
+          ansible.builtin.systemd_service:
+            name: behave-backup.timer
+            enabled: true
+            state: started
+
+        - name: Make a backup now, to prove it works
+          ansible.builtin.systemd_service:
+            name: behave-backup.service
+            state: started   # waits for it to finish; fails if it fails
+
+        - name: Warn that backups stay on the VM
+          ansible.builtin.debug:
+            msg: "No backup_ftp settings: daily backups are only in {{ app_dir }}/backups/daily on this VM."
+          when: not ftp_on
+
+    # 7. Automatic deploys. On its own: --tags auto-deploy
+    - name: Set up automatic deploys
+      tags: auto-deploy
+      when: auto_deploy_branch | default('', true) | length > 0
+      block:
+        - name: Check the branch name
+          ansible.builtin.assert:
+            that: auto_deploy_branch in ['main', 'staging', 'prod']
+            quiet: true
+
+        - name: Install cosign, git and jq
+          ansible.builtin.apt:
+            name: [cosign, git, jq]
+            update_cache: true
+
+        - name: Install the deploy script
+          ansible.builtin.copy:
+            src: behave-deploy.sh
+            dest: /usr/local/sbin/behave-deploy
+            mode: "0755"
+
+        # Whom signatures are checked against. README.org says how to renew it.
+        - name: Install Sigstore's public keys
+          ansible.builtin.copy:
+            src: sigstore-trusted-root.json
+            dest: /etc/behave/sigstore-trusted-root.json
+            mode: "0644"
+
+        - name: Write the service
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/behave-deploy.service
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Deploy Behave if its branch has a new signed version
+              After=docker.service network-online.target
+              Wants=network-online.target
+
+              [Service]
+              Type=oneshot
+              ExecStart=/usr/local/sbin/behave-deploy
+              StateDirectory=behave-deploy
+              Environment=HOME=/root
+              Environment=APP_DIR={{ app_dir }}
+              Environment=BRANCH={{ auto_deploy_branch }}
+              Environment=TRUSTED_ROOT=/etc/behave/sigstore-trusted-root.json
+              TimeoutStartSec=1h
+              # Time to put the old version back if it is stopped halfway.
+              TimeoutStopSec=10min
+          notify: Reload systemd
+
+        - name: Write the timer
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/behave-deploy.timer
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Look for a new version of Behave every 2 minutes
+
+              [Timer]
+              OnBootSec=2min
+              OnUnitInactiveSec=2min
+
+              [Install]
+              WantedBy=timers.target
+          notify: Reload systemd
+
+        - name: Use the new service and timer now
+          ansible.builtin.meta: flush_handlers
+
+        - name: Start the timer
+          ansible.builtin.systemd_service:
+            name: behave-deploy.timer
+            enabled: true
+            state: started
+
+    - name: Look for a timer from before
+      tags: auto-deploy
+      ansible.builtin.stat:
+        path: /etc/systemd/system/behave-deploy.timer
+      register: deploy_timer
+
+    - name: Turn automatic deploys off
+      tags: auto-deploy
+      ansible.builtin.systemd_service:
+        name: behave-deploy.timer
+        enabled: false
+        state: stopped
+      when: deploy_timer.stat.exists and auto_deploy_branch | default('', true) | length == 0
