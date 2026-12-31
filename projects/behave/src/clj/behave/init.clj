@@ -6,7 +6,7 @@
             [datom-compressor.interface :as c]
             [datom-store.main           :as s]
             [file-utils.interface       :refer [os-path]]
-            [logging.interface          :refer [log-str]]
+            [logging.interface          :refer [log-str request-summary]]
             [transport.interface        :refer [clj-> mime->type]])
   (:import (java.io ByteArrayInputStream)))
 
@@ -51,7 +51,7 @@
     (store/connect! config)))
 
 (defn init-handler [{:keys [request-method accept] :as req}]
-  (log-str "Request Received:" (select-keys req [:uri :request-method :params]))
+  (log-str "Request Received:" (request-summary req))
   (let [res-type (or (mime->type accept) :edn)]
     (when (= request-method :get)
       (register-client!)

@@ -8,7 +8,7 @@
             [datascript.storage.sql.core :as storage-sql]
             [datom-store.main            :as s]
             [ds-schema-utils.interface   :refer [->ds-schema]]
-            [logging.interface           :refer [log-str]]
+            [logging.interface           :refer [exception-classes log-str request-summary]]
             [me.raynes.fs                :as fs]
             [transport.interface         :refer [clj->]])
   (:import (java.sql DriverManager)))
@@ -38,7 +38,7 @@
   "Checks if the current worksheet was opened, if so download the worksheet, otherwise generate a
   new sqlite db file with all the datoms related to the worksheet uuid given and download it."
   [{:keys [request-method params accept] :as req}]
-  (log-str [:save-request-received (select-keys req [:uri :request-method :params])])
+  (log-str [:save-request-received (request-summary req)])
 
   (if @current-worksheet-atom
     (download-file @current-worksheet-atom)
@@ -56,7 +56,7 @@
               (try
                 (d/transact conn [worksheet])
                 (catch Exception e
-                  (log-str "An error occured when saving a worksheet:" e)
+                  (log-str "An error occured when saving a worksheet:" (exception-classes e))
                   (io/delete-file db-file)))
               (storage-sql/close storage)
               (download-file db-file))

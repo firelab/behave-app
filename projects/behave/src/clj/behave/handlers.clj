@@ -12,7 +12,7 @@
             [clojure.edn                       :as edn]
             [clojure.string                    :as str]
             [config.interface                  :refer [get-config]]
-            [logging.interface                 :as l :refer [log-str]]
+            [logging.interface                 :refer [exception-classes log-str request-summary]]
             [ring.middleware.content-type      :refer [wrap-content-type]]
             [ring.middleware.keyword-params    :refer [wrap-keyword-params]]
             [ring.middleware.multipart-params  :refer [wrap-multipart-params]]
@@ -105,7 +105,7 @@
 
 (defn- routing-handler [{:keys [uri] :as request}]
   (let [next-handler (cond
-                       (bad-uri? uri)                         (not-found "404 Not Found")
+                       (bad-uri? uri)                         (constantly (not-found "404 Not Found"))
                        (str/starts-with? uri "/api/init")     #'init-handler
                        (str/starts-with? uri "/api/vms-sync") #'vms-sync-handler
                        (str/starts-with? uri "/api/sync")     #'sync-handler
@@ -120,7 +120,7 @@
                        #'render-tests-page
                        (str/starts-with? uri "/api/close")    #'close-handler
                        (match-route routes uri)              (render-page (match-route routes uri))
-                       :else                                 (not-found "404 Not Found"))]
+                       :else                                 (constantly (not-found "404 Not Found")))]
     (next-handler request)))
 
 (defn- wrap-query-params [handler]
@@ -149,16 +149,21 @@
                     :content-type (get headers "content-type")
                     :accept       (get headers "accept")))))
 
-(defn- wrap-exceptions [handler]
+(defn- wrap-exceptions
+  "Answers an unhandled exception with a generic 500 and a reference id. The
+  log gets the same id, the exception classes and the stack frames, but not
+  the message or the request's params, which can quote worksheet values."
+  [handler]
   (fn [request]
     (try
       (handler request)
       (catch Exception e
-        (let [{:keys [via cause trace]} (Throwable->map e)]
-          (log-str "Error: " cause "via" via)
-          (log-str request)
-          (log-str trace)
-          {:status 503 :body cause})))))
+        (let [ref-id (str (random-uuid))]
+          (log-str "Error" ref-id (exception-classes e) (request-summary request))
+          (log-str (:trace (Throwable->map e)))
+          {:status  500
+           :headers {"Content-Type" "text/plain; charset=utf-8"}
+           :body    (str "Internal server error (reference " ref-id ")")})))))
 
 (defn- reloadable-clj-files
   "Creates a list of files that can be fed to the ring-wrap-reload interceptor."

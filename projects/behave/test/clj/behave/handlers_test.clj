@@ -1,8 +1,11 @@
 (ns behave.handlers-test
   (:require [behave.download-vms :as vms]
+            [behave.init         :as init]
             [behave.test-support :as ts]
+            [clojure.string      :as str]
             [clojure.test        :refer [deftest is testing use-fixtures]]
-            [config.interface    :refer [load-config]]))
+            [config.interface    :refer [load-config]]
+            [logging.interface   :as log]))
 
 (def ^:private cms (ts/key-pair))
 (def ^:private server (ts/key-pair))
@@ -28,6 +31,39 @@
 
 (defn- vms-sync! []
   ((handlers-var 'vms-sync!)))
+
+(defn- logged-during
+  "Runs `f`, returning every line passed to `log-str` meanwhile."
+  [f]
+  (let [lines (atom [])]
+    (with-redefs [log/log-str (fn [& xs] (swap! lines conj (str/join " " (map str xs))))]
+      (f))
+    @lines))
+
+(deftest unknown-paths-are-404-test
+  (doseq [uri ["/nope" "/foo/bar" "/api/nope" "/worksheets/abc/xyz" "/x.php"]]
+    (testing uri
+      (let [{:keys [status body]} ((app) {:uri uri :request-method :get :headers {}})]
+        (is (= 404 status))
+        (is (= "404 Not Found" body))))))
+
+(deftest an-unhandled-error-is-a-generic-500-test
+  (let [secret   "NOTE-MUST-NOT-BE-LOGGED-7f3a"
+        response (atom nil)
+        lines    (logged-during
+                  #(with-redefs [init/init-handler (fn [_] (throw (ex-info (str "boom " secret) {})))]
+                     (reset! response ((app) {:uri            "/api/init"
+                                              :request-method :get
+                                              :query-string   (str "note=%22" secret "%22")
+                                              :headers        {}}))))
+        body     (:body @response)
+        ref-id   (second (re-find #"reference ([0-9a-f-]{36})" body))]
+    (is (= 500 (:status @response)))
+    (is (some? ref-id) "the response carries a reference id")
+    (is (not (str/includes? body secret)) "and not the exception message")
+    (is (some #(str/includes? % ref-id) lines) "the log has the same reference id")
+    (is (some #(str/includes? % "clojure.lang.ExceptionInfo") lines) "and the exception class")
+    (is (not-any? #(str/includes? % secret) lines) "but neither the message nor the params")))
 
 (deftest vms-sync-endpoint-test
   (let [ran  (promise)
