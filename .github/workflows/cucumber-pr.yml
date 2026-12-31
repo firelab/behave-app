@@ -18,4 +18,7 @@ jobs:
     with:
       scope: core
       timeout_minutes: 120  # core-only is far smaller than the 360 push-button cap; tune as needed
-    secrets: inherit  # CUCUMBER_VMS_URL / VMS_BUILD_KEY / VMS_BUILD_KEY_ID for the layout.msgpack sync
+    secrets:  # only what the layout.msgpack sync needs
+      CUCUMBER_VMS_URL: ${{ secrets.CUCUMBER_VMS_URL }}
+      VMS_BUILD_KEY: ${{ secrets.VMS_BUILD_KEY }}
+      VMS_BUILD_KEY_ID: ${{ secrets.VMS_BUILD_KEY_ID }}

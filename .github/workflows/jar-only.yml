@@ -14,7 +14,11 @@ on:
     secrets:
       VMS_URL:
         required: true
-      VMS_AUTH_TOKEN:
+      # The build's Ed25519 private key (PEM) and its name (kid), as listed in the
+      # :auth :behave-public-keys of the CMS at VMS_URL.
+      VMS_BUILD_KEY:
+        required: true
+      VMS_BUILD_KEY_ID:
         required: true
 
 jobs:
@@ -67,13 +71,25 @@ jobs:
           DATE=$(date '+%Y-%m-%d')
           echo "date=$DATE" >> "$GITHUB_ENV"
 
-      - name: Build JAR
+      # Only this step has the key. It goes into a private file outside the checkout, which
+      # download-vms reads by path (BEHAVE_JWT_PRIVATE_KEY_PATH) and which is removed when
+      # the step ends. The step fails unless the layout was downloaded.
+      - name: Download the VMS layout
         env:
           VMS_URL: ${{ secrets.VMS_URL }}
-          VMS_AUTH_TOKEN: ${{ secrets.VMS_AUTH_TOKEN }}
+          VMS_BUILD_KEY: ${{ secrets.VMS_BUILD_KEY }}
+          BEHAVE_JWT_KEY_ID: ${{ secrets.VMS_BUILD_KEY_ID }}
+        run: |
+          export BEHAVE_JWT_PRIVATE_KEY_PATH="$RUNNER_TEMP/vms-build-key.pem"
+          trap 'rm -f "$BEHAVE_JWT_PRIVATE_KEY_PATH"' EXIT
+          (umask 077 && printf '%s\n' "$VMS_BUILD_KEY" > "$BEHAVE_JWT_PRIVATE_KEY_PATH")
+          unset VMS_BUILD_KEY
+          cd projects/behave
+          clojure -X:download-vms :url "\"$VMS_URL\""
+
+      - name: Build JAR
         run: |
           cd projects/behave
-          clojure -X:download-vms :url "$VMS_URL" :auth-token "$VMS_AUTH_TOKEN"
           bb build-js
           mv resources/config.standalone.edn resources/config.edn
           echo '{:version "${{ env.version }}"}' > resources/version.edn

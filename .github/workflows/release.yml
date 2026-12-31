@@ -50,7 +50,8 @@ jobs:
       version: ${{ needs.get-version.outputs.build_version }}
     secrets:
       VMS_URL: ${{ secrets.VMS_URL }}
-      VMS_AUTH_TOKEN: ${{ secrets.VMS_AUTH_TOKEN }}
+      VMS_BUILD_KEY: ${{ secrets.VMS_BUILD_KEY }}
+      VMS_BUILD_KEY_ID: ${{ secrets.VMS_BUILD_KEY_ID }}
 
   # Package for Windows
   package-windows:

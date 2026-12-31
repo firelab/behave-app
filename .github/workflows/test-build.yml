@@ -2,7 +2,7 @@ name: Test Build (no release)
 
 # Mirrors release.yml but:
 #   - builds from any ref (branch, tag, or SHA)
-#   - pulls the VMS from either Dev or Prod
+#   - pulls the VMS from either Dev or Prod (both must list the build key)
 #   - signs Windows with the Azure Trusted Signing *test* alias
 #   - never creates a GitHub release; artifacts are only attached to the run
 
@@ -72,7 +72,8 @@ jobs:
       version: ${{ needs.get-version.outputs.build_version }}
     secrets:
       VMS_URL: ${{ secrets.DEV_VMS_URL }}
-      VMS_AUTH_TOKEN: ${{ secrets.DEV_VMS_SECRET_TOKEN }}
+      VMS_BUILD_KEY: ${{ secrets.VMS_BUILD_KEY }}
+      VMS_BUILD_KEY_ID: ${{ secrets.VMS_BUILD_KEY_ID }}
 
   build-prod:
     if: ${{ inputs.vms == 'prod' }}
@@ -83,7 +84,8 @@ jobs:
       version: ${{ needs.get-version.outputs.build_version }}
     secrets:
       VMS_URL: ${{ secrets.VMS_URL }}
-      VMS_AUTH_TOKEN: ${{ secrets.VMS_AUTH_TOKEN }}
+      VMS_BUILD_KEY: ${{ secrets.VMS_BUILD_KEY }}
+      VMS_BUILD_KEY_ID: ${{ secrets.VMS_BUILD_KEY_ID }}
 
   # Package for Windows
   package-windows:

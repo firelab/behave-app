@@ -31,4 +31,7 @@ jobs:
       features_dir: ${{ inputs.features_dir }}
       serve_timeout: ${{ inputs.serve_timeout }}
       shards: ${{ inputs.shards }}
-    secrets: inherit  # CUCUMBER_VMS_URL / VMS_BUILD_KEY / VMS_BUILD_KEY_ID for the layout.msgpack sync
+    secrets:  # only what the layout.msgpack sync needs
+      CUCUMBER_VMS_URL: ${{ secrets.CUCUMBER_VMS_URL }}
+      VMS_BUILD_KEY: ${{ secrets.VMS_BUILD_KEY }}
+      VMS_BUILD_KEY_ID: ${{ secrets.VMS_BUILD_KEY_ID }}
