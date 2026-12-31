@@ -19,7 +19,8 @@ is sent). Until then it is the emailed code, and after that sign-in the user is
 taken to the Security page to set up an app. Sessions are Ed25519-signed JWTs in
 HttpOnly, SameSite=Strict cookies; there are no server-side sessions. A user may
 trust a device for 30 days. Logout, password resets, enrolment, turning the app
-off and admin resets revoke every session (=:user/token-version=).
+off and admin resets revoke every session (=:user/token-version=). Password
+resets and enrolment also forget the user's trusted devices.
 
 *First super-admin.* Only a super-admin can invite users, so the first one is
 added from the command line, once per database:
