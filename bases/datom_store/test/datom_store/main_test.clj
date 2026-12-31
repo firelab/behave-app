@@ -3,7 +3,8 @@
   (:require [clojure.test     :refer [deftest is testing use-fixtures]]
             [datascript.core  :as d]
             [datom-store.main :as s])
-  (:import [java.io File]))
+  (:import [java.io File]
+           [java.nio.file Files]))
 
 (def ^:private schema
   [{:db/ident       :worksheet/uuid
@@ -93,3 +94,20 @@
       ;; Client tx ids run ahead of the server's own, which the listener also indexes.
       (s/sync-datoms s/conn (worksheet-datoms 2 "later" (+ tx0 1000)))
       (is (= #{"later"} (names (s/latest-datoms @s/conn (+ tx0 500))))))))
+
+(deftest opening-an-existing-store-does-not-write-test
+  ;; deploy/scripts/blue-green.sh starts a new Behave on the worksheet
+  ;; database while the old one is still writing it.
+  (let [config (temp-db-config)
+        file   (File. ^String (get-in config [:store :path]))
+        writer (s/new-context)
+        reader (s/new-context)]
+    (s/sync-datoms writer (s/context-conn writer schema config) (worksheet-datoms "A" tx0))
+    (let [before (vec (Files/readAllBytes (.toPath file)))]
+      (.setReadOnly file)
+      (testing "a second process's view of the file, opened read-only"
+        (is (= #{"A"} (names (s/export-datoms (s/context-conn reader schema config))))))
+      (testing "the file is byte for byte the same"
+        (is (= before (vec (Files/readAllBytes (.toPath file)))))))
+    (s/release-conn! reader)
+    (s/release-conn! writer)))
