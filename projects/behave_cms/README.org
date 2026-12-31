@@ -109,6 +109,24 @@ No password is built in. On a server set =:database :user= / =:password= (or
 =./.key/keystore.pkcs12=, =:server :keystore-password= (or
 =CMS_KEYSTORE_PASSWORD=). The CMS will not start without them.
 
+** Behave's pulls
+=GET /sync= and =GET /clj/sync-images= answer a signed-in user or a Behave
+service token: =Authorization: Bearer <JWT>=, signed by a key listed in
+=:behave-public-keys=, with =iss= =behave=, =aud= =cms=, scope =vms:export=
+and a lifetime of at most 60 seconds (=jwt.interface/sign-service=). A service
+token can only read, and receives no account data. Anything else gets 401.
+
+** Upgrading an existing CMS
+1. Make the keys (see Keys) and add =:auth=, =:database :user= / =:password=
+   and a working =:mail= to =config.edn= (see Config). The CMS will not start
+   without the keys, =:totp-issuer= and the database credentials.
+2. Start the CMS. The first start adds the new user attributes and runs the
+   =2026_12_17_add_user_token_version= migration, once.
+3. Tell users to choose Forgot password on the login page the first time. They
+   set a new password from the emailed link, then sign in with it and the
+   emailed code, and are taken to the Security page to set up an app.
+4. A database with no super-admin gets its first one from =create-admin=.
+
 ** Tests
 #+BEGIN_SRC bash
   bb test:clj   # login, codes, devices, rate limits, routing, sync, TOTP
