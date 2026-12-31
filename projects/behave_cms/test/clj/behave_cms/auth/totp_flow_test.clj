@@ -118,6 +118,22 @@
         (is (= 10 (:recovery-codes-left (edn-body r))))
         (is (not (str/includes? (body r) (first codes))))))))
 
+(deftest enrolment-forgets-trusted-devices-test
+  (ts/create-user! email)
+  (ts/create-user! "other@example.com")
+  (let [trusting    (fn [address]
+                      (ts/verify! (ts/login! address) (ts/last-code address) :trust-device? true))
+        device      #(select-keys (cookies %) ["behave_cms_device"])
+        verify      (trusting email)
+        other       (device (trusting "other@example.com"))
+        skips-code? #(= {:mfa-required? false} (edn-body (ts/login! %1 :cookies %2)))]
+    (is (skips-code? email (device verify)) "trusted before enrolment")
+    (enrol! (session-of verify))
+    (is (= {:mfa-required? true :method "totp"}
+           (edn-body (ts/login! email :cookies (device verify))))
+        "the same browser now needs a code from the app")
+    (is (skips-code? "other@example.com" other) "other users keep their devices")))
+
 ;;; After enrolment: app code, refused email code, replay, recovery
 
 (deftest enrolled-user-is-asked-for-the-app-code-and-never-emailed-test

@@ -173,8 +173,9 @@
   authenticator app. In one transaction it records `step` as the last used
   (a compare-and-swap, so two confirmations of one code cannot both win),
   replaces the recovery codes with the hashes in `recovery-hashes`, clears
-  any emailed code, and bumps the token version. Returns false when the
-  check lost a race."
+  any emailed code, forgets the trusted devices, so that every browser needs a
+  code from the app at its next sign-in, and bumps the token version. Returns
+  false when the check lost a race."
   [conn user sealed step recovery-hashes ^Date now]
   (let [db  (d/db conn)
         eid (:db/id user)]
@@ -188,6 +189,7 @@
               :user/token-version    (inc (token-version user))}]
             (into (retract-attrs-tx db eid (into pending-attrs emailed-code-attrs)))
             (into (retract-all (recovery-code-ids db user)))
+            (into (retract-all (device-ids db user)))
             (into (map #(hash-map :recovery-code/user eid :recovery-code/hash %)
                        recovery-hashes))))
       true
