@@ -78,10 +78,17 @@
 
 ;;; Handlers
 
+(defn- desktop-app?
+  "Whether this is the desktop app, which a browser may ask to close. A
+  website never is."
+  []
+  (and (= (get-config :server :mode) "prod")
+       (true? (get-config :client :jar-local?))))
+
 (defn- close-handler
   [{:keys [params]}]
   (log-str "Got /close request:" params)
-  (if (= (get-config :server :mode) "prod")
+  (if (desktop-app?)
     (let [{:keys [cancel]} params]
       (cond
         cancel

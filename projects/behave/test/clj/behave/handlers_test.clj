@@ -65,6 +65,21 @@
     (is (some #(str/includes? % "clojure.lang.ExceptionInfo") lines) "and the exception class")
     (is (not-any? #(str/includes? % secret) lines) "but neither the message nor the params")))
 
+(deftest close-endpoint-test
+  (let [close #((app) {:uri "/api/close" :request-method :get :headers {}})]
+    (testing "a website has no window to close"
+      (reset! init/active-clients 2)
+      (let [{:keys [status body]} (close)]
+        (is (= 404 status))
+        (is (= "Not Found" body)))
+      (is (= 2 @init/active-clients) "and the request changes nothing"))
+    (testing "the desktop app counts the window out"
+      (load-config (ts/temp-file ".edn" (pr-str {:server {:mode "prod"}
+                                                 :client {:jar-local? true}})))
+      (reset! init/active-clients 2)
+      (is (= 200 (:status (close))))
+      (is (= 1 @init/active-clients)))))
+
 (deftest vms-sync-endpoint-test
   (let [ran  (promise)
         post (fn [token]
