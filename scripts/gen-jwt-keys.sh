@@ -2,9 +2,6 @@
 # Generates the Ed25519 key pairs that sign JWTs, for local development:
 #   cms.pem    / cms.pub.pem    - the CMS signs user tokens with this pair
 #   behave.pem / behave.pub.pem - Behave signs its sync requests with this pair
-#   behave-visitor.pem / behave-visitor.pub.pem
-#                               - Behave signs website visitors' anonymous
-#                                 worksheet cookies with this pair
 #   otp-pepper                  - the CMS keys login-code hashes with this secret
 #   totp-key                    - the CMS encrypts authenticator-app secrets with this key
 # Usage: scripts/gen-jwt-keys.sh [dir]   (default dir: .keys, which git ignores)
@@ -16,7 +13,7 @@ dir="${1:-.keys}"
 mkdir -p "$dir"
 chmod 700 "$dir"
 
-for name in cms behave behave-visitor; do
+for name in cms behave; do
   private="$dir/$name.pem"
   public="$dir/$name.pub.pem"
   if [[ -e "$private" ]]; then
