@@ -5,13 +5,34 @@
 
  :deps      {;; Clojure
              clj-http/clj-http             {:mvn/version "3.10.1"}
-             org.clojure/clojure           {:mvn/version "1.11.1"}
+             org.clojure/clojure           {:mvn/version "1.12.8"}
              org.clj-commons/digest        {:mvn/version "1.4.100"}
-             ring/ring                     {:mvn/version "1.10.0"}
+             ring/ring                     {:mvn/version "1.15.6"}
              ring/ring-defaults            {:mvn/version "0.3.3"}
              me.raynes/fs                  {:mvn/version "1.4.6"}
              sig-gis/triangulum            {:git/url "https://github.com/sig-gis/triangulum"
-                                            :sha     "3d41dab63e1bc8ebe046f64db44ae3df986f5bdf"}
+                                            :sha     "218833b9df9a11f23383e990242736c4fee954f7"
+                                            ;; Publishing tools, not needed at runtime: they bring
+                                            ;; in AWS SDK v1, ion-java and logback.
+                                            :exclusions [org.springframework.build/aws-maven
+                                                         slipset/deps-deploy]}
+
+             ;; Security pins: override vulnerable transitive deps, most of them
+             ;; from sig-gis/triangulum. Re-check (and
+             ;; drop pins that are no longer needed) after the triangulum upgrade.
+             com.fasterxml.jackson.core/jackson-annotations           {:mvn/version "2.18.11"}
+             com.fasterxml.jackson.core/jackson-core                  {:mvn/version "2.18.11"}
+             com.fasterxml.jackson.core/jackson-databind              {:mvn/version "2.18.11"}
+             com.fasterxml.jackson.dataformat/jackson-dataformat-cbor  {:mvn/version "2.18.11"}
+             com.fasterxml.jackson.dataformat/jackson-dataformat-smile {:mvn/version "2.18.11"}
+             org.postgresql/postgresql                                {:mvn/version "42.7.12"}
+             clj-commons/clj-yaml                                     {:mvn/version "1.0.29"}
+             com.sun.mail/jakarta.mail                                {:mvn/version "1.6.8"}
+             org.apache.commons/commons-compress                      {:mvn/version "1.28.0"}
+             org.apache.commons/commons-lang3                         {:mvn/version "3.18.0"}
+             org.codehaus.plexus/plexus-utils                         {:mvn/version "3.6.1"}
+             org.jsoup/jsoup                                          {:mvn/version "1.23.2"}
+             org.slf4j/slf4j-nop                                      {:mvn/version "2.0.17"}
 
              ;; Common
              cljs-ajax/cljs-ajax                     {:mvn/version "0.8.4"}
@@ -36,7 +57,7 @@
              cljsjs/vega-embed             {:mvn/version "6.22.2-0"}
              cljsjs/vega-lite              {:mvn/version "5.14.1-0"}
              austinbirch/reactive-entity   {:mvn/version "0.2.0"}
-             com.google.guava/guava        {:mvn/version "31.0.1-jre"}
+             com.google.guava/guava        {:mvn/version "33.7.2-jre"}
              day8.re-frame/async-flow-fx   {:mvn/version "0.3.0"}
 
              ;; Components
@@ -70,11 +91,11 @@
              sig/behave-schema             {:local/root "../../bases/behave_schema"}
              sig/datom_store               {:local/root "../../bases/datom_store" :exclusions [datascript/datascript]}}
 
- :aliases   {:figwheel-lib     {:extra-deps {com.bhauman/figwheel-main {:mvn/version "0.2.18"}}}
+ :aliases   {:figwheel-lib     {:extra-deps {com.bhauman/figwheel-main {:mvn/version "0.2.20"}}}
              :figwheel         {:extra-paths ["test/cljs"]
-                                ;; 0.2.18 watches via beholder/JNA 5.7 (arm64);
+                                ;; 0.2.14+ watches via beholder/JNA 5.7 (arm64);
                                 ;; 0.2.13's hawk/JNA 3.2.2 crashes on Apple Silicon.
-                                :extra-deps  {com.bhauman/figwheel-main       {:mvn/version "0.2.18"}
+                                :extra-deps  {com.bhauman/figwheel-main       {:mvn/version "0.2.20"}
                                               com.bhauman/rebel-readline-cljs {:mvn/version "0.1.4"}}
                                 :main-opts   ["-m" "figwheel.main" "-b" "compile-dev" "-r"]}
              ;; :figwheel + open /api/test, -s (no REPL): clojure -M:figwheel:test-page
@@ -84,7 +105,7 @@
              ;; Deps only; `bb test:ci` supplies the OS-specific browser + the
              ;; figwheel opts via -fwo (see projects/behave/bb.edn).
              :test-ci          {:extra-paths ["test/cljs"]
-                                :extra-deps  {com.bhauman/figwheel-main {:mvn/version "0.2.18"}}}
+                                :extra-deps  {com.bhauman/figwheel-main {:mvn/version "0.2.20"}}}
              :compile-cljs     {:main-opts ["-m" "behave.compile-cljs" "compile-prod.cljs.edn"]}
              :production       {:jvm-opts ["-XX:MaxRAMPercentage=90" "-XX:+PrintFlagsFinal"]}
              :standalone       {:main-opts ["-m" "behave.core"]

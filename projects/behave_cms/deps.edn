@@ -6,18 +6,55 @@
  :deps      {;; Clojure
              bk/ring-gzip                   {:mvn/version "0.3.0"}
              com.draines/postal             {:mvn/version "2.0.3"}
-             io.replikativ/datahike         {:mvn/version "0.5.1506" :exclusions [org.clojure/clojurescript]}
              me.raynes/fs                   {:mvn/version "1.4.6"}
-             org.clojure/clojure            {:mvn/version "1.11.1"}
+             org.clojure/clojure            {:mvn/version "1.12.8"}
              org.mindrot/jbcrypt            {:mvn/version "0.4"}
-             ring/ring                      {:mvn/version "1.10.0"}
+             ring/ring                      {:mvn/version "1.15.6"}
              ring/ring-defaults             {:mvn/version "0.3.3"}
              ring/ring-headers              {:mvn/version "0.3.0"}
              ring/ring-json                 {:mvn/version "0.5.0"}
              ring/ring-ssl                  {:mvn/version "0.3.0"}
              sig-gis/triangulum             {:git/url "https://github.com/sig-gis/triangulum"
-                                             :sha     "3d41dab63e1bc8ebe046f64db44ae3df986f5bdf"}
+                                             :sha     "218833b9df9a11f23383e990242736c4fee954f7"
+                                             ;; Publishing tools, not needed at runtime: they bring
+                                             ;; in AWS SDK v1, ion-java and logback.
+                                             :exclusions [org.springframework.build/aws-maven
+                                                          slipset/deps-deploy]}
              org.clojure/data.csv           {:mvn/version "1.0.0"}
+
+             ;; Security pins: override vulnerable transitive deps, most of them
+             ;; from sig-gis/triangulum. Re-check (and
+             ;; drop pins that are no longer needed) after the triangulum upgrade.
+             com.fasterxml.jackson.core/jackson-annotations           {:mvn/version "2.18.11"}
+             com.fasterxml.jackson.core/jackson-core                  {:mvn/version "2.18.11"}
+             com.fasterxml.jackson.core/jackson-databind              {:mvn/version "2.18.11"}
+             com.fasterxml.jackson.dataformat/jackson-dataformat-cbor  {:mvn/version "2.18.11"}
+             com.fasterxml.jackson.dataformat/jackson-dataformat-smile {:mvn/version "2.18.11"}
+             org.postgresql/postgresql                                {:mvn/version "42.7.12"}
+             clj-commons/clj-yaml                                     {:mvn/version "1.0.29"}
+             com.google.guava/guava                                   {:mvn/version "33.7.2-jre"}
+             com.sun.mail/jakarta.mail                                {:mvn/version "1.6.8"}
+             org.apache.commons/commons-compress                      {:mvn/version "1.28.0"}
+             org.apache.commons/commons-lang3                         {:mvn/version "3.18.0"}
+             com.h2database/h2                                        {:mvn/version "2.2.224"}
+             org.codehaus.plexus/plexus-utils                         {:mvn/version "3.6.1"}
+             org.jsoup/jsoup                                          {:mvn/version "1.23.2"}
+             org.slf4j/slf4j-nop                                      {:mvn/version "2.0.17"}
+             ;; netty (Datomic peer > Artemis client): keep every module on one version.
+             io.netty/netty-buffer                                    {:mvn/version "4.1.137.Final"}
+             io.netty/netty-codec                                     {:mvn/version "4.1.137.Final"}
+             io.netty/netty-codec-http                                {:mvn/version "4.1.137.Final"}
+             io.netty/netty-codec-socks                               {:mvn/version "4.1.137.Final"}
+             io.netty/netty-common                                    {:mvn/version "4.1.137.Final"}
+             io.netty/netty-handler                                   {:mvn/version "4.1.137.Final"}
+             io.netty/netty-handler-proxy                             {:mvn/version "4.1.137.Final"}
+             io.netty/netty-resolver                                  {:mvn/version "4.1.137.Final"}
+             io.netty/netty-transport                                 {:mvn/version "4.1.137.Final"}
+             io.netty/netty-transport-classes-epoll                   {:mvn/version "4.1.137.Final"}
+             io.netty/netty-transport-classes-kqueue                  {:mvn/version "4.1.137.Final"}
+             io.netty/netty-transport-native-epoll$linux-x86_64       {:mvn/version "4.1.137.Final"}
+             io.netty/netty-transport-native-kqueue$osx-x86_64        {:mvn/version "4.1.137.Final"}
+             io.netty/netty-transport-native-unix-common              {:mvn/version "4.1.137.Final"}
 
              ;; Common
              bidi/bidi                      {:mvn/version "2.1.6"}
@@ -29,7 +66,7 @@
              hickory/hickory                {:mvn/version "0.7.1"}
              markdown-clj/markdown-clj      {:mvn/version "1.11.1"}
              nano-id/nano-id                {:mvn/version "1.1.0"}
-             org.clojure/core.async         {:mvn/version "1.2.603"}
+             org.clojure/core.async         {:mvn/version "1.9.865"}
              org.clojure/data.json          {:mvn/version "1.0.0"}
              org.clojure/data.xml           {:mvn/version "0.2.0-alpha7"}
 
@@ -78,9 +115,12 @@
              sig/datomic-store              {:local/root "../../bases/datomic_store" :exclusions [io.replikativ/datahike]}}
 
  :aliases   {:server           {:main-opts ["-m" "behave-cms.server"]}
-             :figwheel-lib     {:extra-deps {com.bhauman/figwheel-main {:mvn/version "0.2.13"}}}
+             :build-uberjar    {:extra-deps {slipset/deps-deploy {:mvn/version "0.2.2"}}
+                                :exec-fn    triangulum.packaging/build-uberjar
+                                :exec-args  {:app-name behave-cms :main-ns behave-cms.server}}
+             :figwheel-lib     {:extra-deps {com.bhauman/figwheel-main {:mvn/version "0.2.20"}}}
              :figwheel         {:extra-paths ["test/cljs"]
-                                :extra-deps  {com.bhauman/figwheel-main       {:mvn/version "0.2.13"}
+                                :extra-deps  {com.bhauman/figwheel-main       {:mvn/version "0.2.20"}
                                               com.bhauman/rebel-readline-cljs {:mvn/version "0.1.4"}}
                                 :main-opts   ["-m" "figwheel.main" "-b" "compile-dev" "-r"]}
              :compile-cljs     {:main-opts ["-m" "behave-cms.compile-cljs" "compile-prod.cljs.edn"]}
