@@ -74,7 +74,15 @@ bb restore --file <datomic-2024-##-##.dump>
 
 1. Navigate to ~projects/behave~. All paths described here will use this directory as root.
 
-2. Add/edit the ~resources/config.edn~ for your deployment. Below is
+2. Optionally, download the latest VMS layout from a CMS, signing with a key
+   that CMS lists (see [[file:../projects/behave/README.org][projects/behave/README.org]]). Without this step the
+   JAR ships the ~resources/public/layout.msgpack~ in the checkout.
+
+#+BEGIN_SRC bash
+clojure -X:download-vms :url '"https://<cms-host>"' :key-path '"<path/to/key.pem>"' :key-id '"<key-name>"'
+#+END_SRC
+
+3. Add/edit the ~resources/config.edn~ for your deployment. Below is
    an example file:
 
 #+BEGIN_SRC clojure
@@ -84,20 +92,19 @@ bb restore --file <datomic-2024-##-##.dump>
  :site     {:title       "BehavePlus 7"
             :description "Wildfire Analysis toolkit."}
  :server   {:http-port 8007
-            :mode      "prod"}
- :vms      {:secret-token "<vms-secret-token>"}}
+            :mode      "prod"}}
 #+END_SRC
 
-3. Compile ClojureScript
+4. Compile ClojureScript
 
 #+BEGIN_SRC bash
 bb build-js
 #+END_SRC
 
-4. Build the UberJAR
+5. Build the UberJAR
 
 #+BEGIN_SRC bash
 bb uber
 #+END_SRC
 
-5. Congratulations! You're now the owner of an UberJAR. (i.e. ~target/behave7-YYYY.MM.DD-####.jar~)
+6. Congratulations! You're now the owner of an UberJAR. (i.e. ~target/behave7-YYYY.MM.DD-####.jar~)

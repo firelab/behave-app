@@ -1,0 +1,75 @@
+#+TITLE: Behave
+
+The Behave app: a server (=src/clj=) and a browser client (=src/cljs=). The
+desktop app is the same server and client packaged in one JAR.
+
+* The VMS
+Behave reads its modules, variables, translations and help from
+=resources/public/layout.msgpack= and the images in =resources/public/files=.
+Both come from the CMS (=projects/behave_cms=).
+
+** Downloads
+Behave downloads with =GET /sync= (the layout) and =GET /clj/sync-images= on
+the CMS. Each request carries a service token that lasts 60 seconds, signed
+with an Ed25519 private key (=iss= =behave=, =aud= =cms=, scope
+=vms:export=). The CMS accepts the keys listed in its
+=:auth :behave-public-keys=, by name (=kid=). There is no shared password.
+
+| Who downloads               | When                         | Key name          |
+|-----------------------------+------------------------------+-------------------|
+| A release build             | before the JAR is built      | =behave-build-1=  |
+| A server in =dev= mode      | at startup                   | =behave-server-1= |
+| A server asked by the CMS   | when an editor clicks Publish | =behave-server-1= |
+
+The desktop app never downloads: it uses the layout its build put in the JAR,
+and holds no key.
+
+A download that fails says why (no key, the CMS refused the key, the CMS could
+not be reached, an empty answer) and leaves the layout and images on disk as
+they were. New files replace the old ones only once they are complete.
+
+** Config
+#+BEGIN_SRC clojure
+  ;; resources/config.edn
+  {:vms {:url             "http://localhost:8082"
+         :key-path        "../../.keys/behave.pem"
+         :key-id          "behave-server-1"
+         :cms-public-keys {"cms-1" "../../.keys/cms.pub.pem"}}}
+#+END_SRC
+- =:url=: the CMS. Required; there is no default.
+- =:key-path=, =:key-id=: the private key Behave signs with and its name. They
+  may instead come from =BEHAVE_JWT_PRIVATE_KEY_PATH= and =BEHAVE_JWT_KEY_ID=.
+- =:cms-public-keys=: the CMS keys allowed to ask for a sync, by name. Or
+  =BEHAVE_CMS_JWT_PUBLIC_KEYS= as =cms-1=/path/cms.pub.pem,...=.
+- =scripts/gen-jwt-keys.sh= (from the repo root) makes keys for local work in
+  =.keys/=, which git ignores. [[file:resources/config.dev.edn][config.dev.edn]] uses them.
+- A =dev= server with no =:vms= logs that it could not sync and carries on.
+
+** Release builds
+#+BEGIN_SRC bash
+  export BEHAVE_JWT_PRIVATE_KEY_PATH=/path/outside/the/checkout/key.pem
+  export BEHAVE_JWT_KEY_ID=behave-build-1
+  clojure -X:download-vms :url '"https://<cms-host>"'
+#+END_SRC
+The command exits with an error unless the layout was downloaded, so a build
+never carries on with an old layout by accident. The GitHub workflows do this
+with the secrets =VMS_URL=, =VMS_BUILD_KEY= (the private key, PEM) and
+=VMS_BUILD_KEY_ID=. The key is written to a private file outside the checkout
+for the download step only, so it cannot end up in the JAR.
+
+** Publish
+=POST /api/vms-sync= asks a running server to download the VMS now. The CMS's
+"Publish to Behave" button sends it, with a service token signed by the CMS
+key (=iss= =cms=, =aud= =behave=, scope =vms:sync=, 60 seconds).
+- =202=: the download started, in the background.
+- =409=: a download is still running.
+- =401=: no token, or one that =:cms-public-keys= does not vouch for. A server
+  with no =:cms-public-keys=, such as the desktop app, always answers this.
+- =405=: any method but =POST=.
+The server log says whether the download finished or why it failed.
+
+* Tests
+#+BEGIN_SRC bash
+  bb test:clj   # server: downloads, publish, routing, errors
+  bb test:ci    # browser tests, headless
+#+END_SRC
