@@ -28,9 +28,13 @@ on:
     secrets:
       # Dev CMS the run pulls the latest layout.msgpack from (bb cucumber:ci --sync-vms), so VMS
       # changes don't need a re-exported layout.msgpack committed to the branch.
+      # The release build's Ed25519 private key (PEM) and its kid, as registered in the CMS's
+      # :auth :behave-public-keys. The key is written to a 0600 file and only its path is passed.
       CUCUMBER_VMS_URL:
         required: true
-      CUCUMBER_VMS_AUTH_TOKEN:
+      VMS_BUILD_KEY:
+        required: true
+      VMS_BUILD_KEY_ID:
         required: true
 
 jobs:
@@ -88,8 +92,12 @@ jobs:
           SERVE_TIMEOUT: ${{ inputs.serve_timeout }}
           SHARDS: ${{ inputs.shards }}
           CUCUMBER_VMS_URL: ${{ secrets.CUCUMBER_VMS_URL }}
-          CUCUMBER_VMS_AUTH_TOKEN: ${{ secrets.CUCUMBER_VMS_AUTH_TOKEN }}
+          VMS_BUILD_KEY: ${{ secrets.VMS_BUILD_KEY }}
+          CUCUMBER_VMS_KEY_ID: ${{ secrets.VMS_BUILD_KEY_ID }}
         run: |
+          export CUCUMBER_VMS_KEY_PATH="$RUNNER_TEMP/vms-build-key.pem"
+          (umask 077 && printf '%s\n' "$VMS_BUILD_KEY" > "$CUCUMBER_VMS_KEY_PATH")
+          unset VMS_BUILD_KEY
           case "$SCOPE" in
             all) QUERY='(or "core" "extended")' ;;
             *)   QUERY='(and "core" (not "extended"))' ;;
