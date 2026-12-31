@@ -232,6 +232,9 @@ projects/behave/resources/public/cljs-test/
 projects/behave/resources/public/js/behave.js
 projects/behave/projects/
 projects/behave/resources/db.sqlite
+# Images a dev server downloads from the CMS, and the CMS's uploads and image archives
+projects/behave/resources/public/files/
+projects/behave_cms/resources/public/files/
 
 # Cucumber test run artifacts (logs already covered by *.log above)
 cucumber_results_*.edn

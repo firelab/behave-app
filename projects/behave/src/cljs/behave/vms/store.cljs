@@ -31,10 +31,6 @@
       (rf/dispatch-sync [:state/set :vms-loaded? true])
       (load-translations!))))
 
-(defn- reloaded-vms-data [[ok _]]
-  (when ok
-    (rf/dispatch-sync [:state/set :vms-reloaded? true])))
-
 ;;; Public Fns
 
 (defn load-vms! [version]
@@ -45,10 +41,6 @@
                                    :type         :arraybuffer
                                    :content-type "application/msgpack"
                                    :read         pr/-body}}))
-
-(defn reload-vms! []
-  (ajax-request {:uri     "/api/vms-sync"
-                 :handler reloaded-vms-data}))
 
 ;;; Public Fns
 

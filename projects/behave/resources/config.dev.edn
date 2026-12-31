@@ -1,5 +1,15 @@
+;; Key paths are relative to projects/behave; make the keys with scripts/gen-jwt-keys.sh
+;; (they land in .keys/, which git ignores).
 {:database {:config {:store {:backend :file :path "~/.behave/db"}}}
  :site     {:title       "BehavePlus 7"
             :description "Wildfire Analysis toolkit."}
  :server   {:http-port 4040
-            :mode      "dev"}}
+            :mode      "dev"}
+ ;; A local CMS (projects/behave_cms/config.example.edn). Without :vms, a dev server
+ ;; logs that it could not sync and serves the layout it has.
+ :vms      {:url             "http://localhost:8082"
+            ;; Behave signs its downloads from the CMS (GET /sync, /clj/sync-images) with this key.
+            :key-path        "../../.keys/behave.pem"
+            :key-id          "behave-server-1"
+            ;; The CMS's Publish button (POST /api/vms-sync) must be signed by one of these.
+            :cms-public-keys {"cms-1" "../../.keys/cms.pub.pem"}}}

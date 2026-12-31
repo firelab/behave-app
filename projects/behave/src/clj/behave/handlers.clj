@@ -1,8 +1,9 @@
 (ns behave.handlers
   (:require [behave-routing.main               :refer [routes]]
-            [behave.download-vms               :refer [export-from-vms export-images-from-vms]]
+            [behave.download-vms               :refer [config->signer export-from-vms export-images-from-vms]]
             [behave.init                       :refer [active-clients init-handler]]
             [behave.open                       :refer [open-handler]]
+            [behave.publish                    :as publish]
             [behave.save                       :refer [save-handler]]
             [behave.sync                       :refer [sync-handler]]
             [behave.views                      :refer [render-headless-tests-page render-page render-tests-page]]
@@ -58,15 +59,22 @@
     (reset! cancel-channel cancel-chan)))
 
 (defn vms-sync!
-  "Sync to the VMS"
+  "Downloads the layout and the images from the CMS at `:vms :url`, signing
+  with the key in the `:vms` config. Returns when both downloads are done,
+  and throws if either failed."
   []
-  (let [{:keys [secret-token url]} (get-config :vms)]
-    (pmap #(% secret-token url) [export-from-vms export-images-from-vms])))
+  (let [{:keys [url] :as vms} (get-config :vms)
+        signer                (config->signer vms)
+        downloads             (mapv (fn [download!]
+                                      (future (try (download! signer url) nil (catch Exception e e))))
+                                    [export-from-vms export-images-from-vms])]
+    (when-let [failure (first (filterv some? (mapv deref downloads)))]
+      (throw failure))))
 
-(defn- vms-sync-handler [req]
-  (log-str "Request Received:" (select-keys req [:uri :request-method :params]))
-  (vms-sync!)
-  {:status 200 :body "OK"})
+(defn- vms-sync-handler
+  "`POST /api/vms-sync`, for the CMS's Publish button. See [[publish/handler]]."
+  [request]
+  (publish/handler vms-sync! request))
 
 ;;; Handlers
 

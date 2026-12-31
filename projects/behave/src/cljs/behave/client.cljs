@@ -1,6 +1,5 @@
 (ns ^:figwheel-hooks behave.client
   (:require [behave.components.core          :as c]
-            [behave.components.modal         :refer [modal]]
             [behave.components.sidebar.views :refer [sidebar]]
             [behave.components.toolbar       :refer [toolbar]]
             [behave.demo.views               :refer [demo-output-diagram-page]]
@@ -66,14 +65,13 @@
 (defn app-shell [{:keys [app-version] :as params}]
   (rf/dispatch-sync
    [:state/set :show-disclaimer? @(rf/subscribe [:settings/show-disclaimer?])])
-  (let [route              (rf/subscribe [:handler])
-        sync-loaded?       (rf/subscribe [:state :sync-loaded?])
-        vms-loaded?        (rf/subscribe [:state :vms-loaded?])
-        vms-export-results (rf/subscribe [:state :vms-export-http-results])
-        page               (get handler->page (:handler @route) not-found)
-        params             (-> (merge params (:route-params @route))
-                               (assoc :route-handler (:handler @route)))
-        show-disclaimer?   @(rf/subscribe [:state :show-disclaimer?])]
+  (let [route            (rf/subscribe [:handler])
+        sync-loaded?     (rf/subscribe [:state :sync-loaded?])
+        vms-loaded?      (rf/subscribe [:state :vms-loaded?])
+        page             (get handler->page (:handler @route) not-found)
+        params           (-> (merge params (:route-params @route))
+                             (assoc :route-handler (:handler @route)))
+        show-disclaimer? @(rf/subscribe [:state :show-disclaimer?])]
     [:div.app-shell
      [modal-root]
      (if (= (:handler @route) :ws/print)
@@ -81,14 +79,6 @@
          [page params]
          [:h3 "Loading..."])
        [:div.page
-        (when @vms-export-results
-          [modal {:title                "Vms Sync"
-                  :close-on-click       #(do (rf/dispatch [:state/set :vms-export-http-results nil])
-                                             (rf/dispatch [:app/reload]))
-                  :dismiss-on-backdrop? false
-                  :content              [:div
-                                         {:style {:width "400px"}}
-                                         @vms-export-results]}])
         [:table.page__top
          [:tr
           [:td.page__top__logo

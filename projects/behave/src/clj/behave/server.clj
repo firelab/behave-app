@@ -31,6 +31,17 @@
     (io/make-parents (get-in database-config [:store :path]))
     (store/connect! database-config)))
 
+;;; VMS
+
+(defn- try-vms-sync!
+  "Downloads the VMS at startup. A failure is logged and the server carries
+  on with the layout it already has."
+  []
+  (try
+    (vms-sync!)
+    (catch Exception e
+      (log-str "VMS sync failed, keeping the current layout: " (ex-message e)))))
+
 ;;; Logging
 
 (defn- log-system-start! []
@@ -61,7 +72,7 @@
                            :port    http-port})
     (condp = mode
       "dev"
-      (vms-sync!)
+      (try-vms-sync!)
 
       "prod"
       (when (get-config :client :jar-local?)
